@@ -25,6 +25,7 @@ struct DownloadedLibraryView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     ForEach(groupedSeries, id: \.title) { series in
@@ -87,6 +88,7 @@ struct DownloadedLibraryView: View {
                 .listStyle(.inset)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
     }
 

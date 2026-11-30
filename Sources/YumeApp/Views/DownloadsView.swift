@@ -12,18 +12,26 @@ struct DownloadsView: View {
             Divider()
 
             if dm.tasks.isEmpty {
-                ContentUnavailableView(
-                    "Nessun download in coda",
-                    systemImage: "arrow.down.circle",
-                    description: Text("Seleziona una serie dal catalogo e scegli i capitoli da scaricare dall'ispettore a destra.")
-                )
+                ContentUnavailableView {
+                    Label("Nessun download in coda", systemImage: "arrow.down.circle")
+                } description: {
+                    Text("Seleziona una serie dal catalogo e scegli i capitoli da scaricare dall'ispettore a destra.")
+                } actions: {
+                    Button("Sfoglia catalogo") {
+                        store.selection = .allSources
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(dm.tasks) { item in
                     DownloadTaskRow(item: item, store: store)
                 }
                 .listStyle(.inset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .textBackgroundColor))
     }
 
@@ -89,9 +97,10 @@ struct DownloadsView: View {
             Button("Pulisci completati") {
                 dm.clearCompleted()
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.bordered)
             .disabled(!dm.tasks.contains { $0.state.isTerminalCompleted })
         }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background(Color(nsColor: .controlBackgroundColor))

@@ -117,6 +117,7 @@ struct CatalogGridView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
         .searchable(text: $store.searchQuery, placement: .toolbar, prompt: "Cerca manga…")
         .onSubmit(of: .search) {
