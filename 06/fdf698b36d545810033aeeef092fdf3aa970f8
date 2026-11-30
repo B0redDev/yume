@@ -1,0 +1,21 @@
+scripts/package-dmg.sh
+  s_1834763f2b4f19::t_7ceb6faefca046 1-139
+scripts/generate-dmg-background.swift
+  s_1834763f2b4f19::t_7ceb6faefca046 1-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "06fdf698b36d545810033aeeef092fdf3aa970f8",
+  "prompts": {},
+  "sessions": {
+    "s_1834763f2b4f19": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22d56-dd33-7743-b3f0-e1d1e5b96924",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Matteo Serafini <matteo.serafini@netaddiction.it>"
+    }
+  }
+}
