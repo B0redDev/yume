@@ -1,0 +1,86 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.972,0.976,0.986,1.000",
+          "extended-srgb:0.868,0.882,0.912,1.000"
+        ],
+        "orientation": {
+          "start": { "x": 0.5, "y": 0.0 },
+          "stop": { "x": 0.5, "y": 1.0 }
+        }
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.135,0.155,0.235,1.000",
+          "extended-srgb:0.068,0.078,0.130,1.000"
+        ],
+        "orientation": {
+          "start": { "x": 0.5, "y": 0.0 },
+          "stop": { "x": 0.5, "y": 1.0 }
+        }
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Base Panels",
+      "specular": true,
+      "shadow-specializations": [
+        { "value": { "kind": "neutral", "opacity": 0.28 } },
+        { "appearance": "dark", "value": { "kind": "neutral", "opacity": 0.45 } }
+      ],
+      "translucency-specializations": [
+        { "value": { "enabled": true, "value": 0.18 } },
+        { "appearance": "dark", "value": { "enabled": true, "value": 0.22 } }
+      ],
+      "layers": [
+        {
+          "name": "Hero Panel",
+          "image-name-specializations": [
+            { "value": "panel_hero_light.svg" },
+            { "appearance": "dark", "value": "panel_hero_dark.svg" }
+          ],
+          "glass": true
+        },
+        {
+          "name": "Bottom Panel",
+          "image-name-specializations": [
+            { "value": "panel_bottom_light.svg" },
+            { "appearance": "dark", "value": "panel_bottom_dark.svg" }
+          ],
+          "glass": true
+        }
+      ]
+    },
+    {
+      "name": "Accent Panel",
+      "specular": true,
+      "shadow-specializations": [
+        { "value": { "kind": "layer-color", "opacity": 0.38 } },
+        { "appearance": "dark", "value": { "kind": "layer-color", "opacity": 0.45 } }
+      ],
+      "translucency-specializations": [
+        { "value": { "enabled": true, "value": 0.25 } },
+        { "appearance": "dark", "value": { "enabled": true, "value": 0.30 } }
+      ],
+      "layers": [
+        {
+          "name": "Accent Panel",
+          "image-name-specializations": [
+            { "value": "panel_accent_light.svg" },
+            { "appearance": "dark", "value": "panel_accent_dark.svg" }
+          ],
+          "glass": true
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": ["macOS"]
+  }
+}

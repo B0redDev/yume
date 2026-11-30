@@ -5,7 +5,10 @@ import YumeCore
 final class YumeAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+        // Only apply a static icns fallback when launched outside an .app bundle (e.g. `swift run`),
+        // so Yume.app lets macOS render the adaptive Liquid Glass icon from Assets.car.
+        if Bundle.main.bundleURL.pathExtension != "app",
+           let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let iconImage = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = iconImage
         }

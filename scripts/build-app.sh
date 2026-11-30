@@ -21,10 +21,21 @@ mkdir -p "$CONTENTS_DIR/MacOS" "$CONTENTS_DIR/Resources"
 cp "$BIN_PATH" "$CONTENTS_DIR/MacOS/Yume"
 chmod +x "$CONTENTS_DIR/MacOS/Yume"
 
-if [[ ! -f "$ROOT_DIR/Resources/AppIcon.icns" && -x "$ROOT_DIR/scripts/generate-icon.swift" ]]; then
-  swift "$ROOT_DIR/scripts/generate-icon.swift"
-  /usr/bin/iconutil -c icns "$ROOT_DIR/Resources/AppIcon.iconset" -o "$ROOT_DIR/Resources/AppIcon.icns"
-  rm -rf "$ROOT_DIR/Resources/AppIcon.iconset"
+if [[ -d "$ROOT_DIR/Resources/AppIcon.icon" ]] && xcrun --find actool >/dev/null 2>&1; then
+  TMP_ICON_PLIST="$(mktemp /tmp/yume-icon-info.XXXXXX.plist)"
+  xcrun actool "$ROOT_DIR/Resources/AppIcon.icon" \
+    --compile "$ROOT_DIR/Resources" \
+    --app-icon AppIcon \
+    --platform macosx \
+    --target-device mac \
+    --minimum-deployment-target 14.0 \
+    --standalone-icon-behavior all \
+    --output-partial-info-plist "$TMP_ICON_PLIST" >/dev/null
+  rm -f "$TMP_ICON_PLIST"
+fi
+
+if [[ -f "$ROOT_DIR/Resources/Assets.car" ]]; then
+  cp "$ROOT_DIR/Resources/Assets.car" "$CONTENTS_DIR/Resources/Assets.car"
 fi
 
 if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
@@ -41,6 +52,8 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
   <key>CFBundleExecutable</key>
   <string>Yume</string>
   <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIconName</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>dev.yume.app</string>
