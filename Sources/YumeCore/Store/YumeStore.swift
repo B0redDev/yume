@@ -131,7 +131,7 @@ public final class YumeStore {
         case .allSources: return "Tutti i manga"
         case .downloads: return "In download"
         case .downloaded: return "Scaricati"
-        case .extensions: return "Estensioni Wotaku / Mangayomi"
+        case .extensions: return "Estensioni"
         case .source(let key):
             if let ext = installedExtensions.first(where: { $0.uniqueKey == key }) {
                 return "\(ext.name) (\(ext.displayLang))"

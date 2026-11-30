@@ -155,8 +155,11 @@ public struct RemoteExtensionManifest: Codable, Identifiable, Hashable, Sendable
     }
 
     public static func makeMonogram(from name: String) -> String {
-        let parts = name.split(separator: " ")
-        if parts.count >= 2, let a = parts[0].first, let b = parts[1].first {
+        let words = name.split(whereSeparator: { !$0.isLetter }).map(String.init)
+        let significantWords = words.filter { !($0.count == 1 && $0.lowercased() == "v") }
+        if significantWords.count >= 2,
+           let a = significantWords[0].first,
+           let b = significantWords[1].first {
             return String([a, b]).uppercased()
         }
         let uppers = name.filter(\.isUppercase)
@@ -166,7 +169,8 @@ public struct RemoteExtensionManifest: Codable, Identifiable, Hashable, Sendable
         if name.lowercased() == "mangapill" {
             return "MP"
         }
-        return String(name.prefix(2)).uppercased()
+        let lettersOnly = String(name.filter(\.isLetter))
+        return String(lettersOnly.prefix(2)).uppercased()
     }
 }
 
