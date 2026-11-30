@@ -32,6 +32,11 @@ struct YumeApp: App {
                 .task {
                     await store.startup()
                 }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    store.readingProgress.flushSync()
+                    store.library.flushSync()
+                    store.downloadManager.flushSync()
+                }
         }
         .defaultSize(width: 1280, height: 780)
         .windowToolbarStyle(.unified)

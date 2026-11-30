@@ -7,17 +7,24 @@ struct AuthenticatedCoverImage: View {
     let sourceKey: String
     let title: String
     let store: YumeStore
+    var maxPixelSize: CGFloat = 400
 
     @State private var image: NSImage?
     @State private var isLoading = false
 
     var body: some View {
+        let displayedImage = image ?? (
+            urlString.isEmpty
+                ? nil
+                : ImageLoaderService.shared.cachedImage(for: urlString, maxPixelSize: maxPixelSize)
+        )
+
         ZStack {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(Color.secondary.opacity(0.08))
 
-            if let image {
-                Image(nsImage: image)
+            if let displayedImage {
+                Image(nsImage: displayedImage)
                     .resizable()
                     .scaledToFill()
                     .transition(.opacity.animation(.easeOut(duration: 0.16)))
@@ -41,29 +48,26 @@ struct AuthenticatedCoverImage: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
-        .task(id: urlString) {
+        .task(id: "\(urlString)#\(Int(maxPixelSize))") {
             guard !urlString.isEmpty else {
                 self.image = nil
                 self.isLoading = false
                 return
             }
-            if let cached = ImageLoaderService.shared.cachedImage(for: urlString) {
+            if let cached = ImageLoaderService.shared.cachedImage(for: urlString, maxPixelSize: maxPixelSize) {
                 self.image = cached
                 self.isLoading = false
                 return
             }
             self.image = nil
             self.isLoading = true
-            var headers: [String: String] = [:]
-            var baseUrl: String?
-            if let rt = try? store.runtime(for: sourceKey) {
-                baseUrl = rt.installedExtension.baseUrl
-                headers = await rt.getHeaders()
-            }
+            let (headers, baseUrl) = await store.cachedHeaders(for: sourceKey)
+            let resolvedBase: String? = baseUrl.isEmpty ? nil : baseUrl
             let loaded = await ImageLoaderService.shared.loadImage(
                 from: urlString,
                 headers: headers,
-                baseUrl: baseUrl
+                baseUrl: resolvedBase,
+                maxPixelSize: maxPixelSize
             )
             if !Task.isCancelled {
                 self.image = loaded

@@ -8,7 +8,7 @@ struct DownloadedLibraryView: View {
     private var groupedSeries: [(title: String, records: [LocalDownloadRecord])] {
         let grouped = Dictionary(grouping: store.downloadManager.localRecords, by: \.mangaTitle)
         return grouped.keys.sorted().map { key in
-            (title: key, records: grouped[key] ?? [])
+            (title: key, records: ReaderChapterOrdering.sortLocalRecordsForReading(grouped[key] ?? []))
         }
     }
 
@@ -18,7 +18,7 @@ struct DownloadedLibraryView: View {
                 ContentUnavailableView {
                     Label("Nessun capitolo scaricato", systemImage: "checkmark.circle")
                 } description: {
-                    Text("I capitoli salvati in CBZ, PDF o Cartella compariranno qui pronti per essere aperti o mostrati nel Finder.")
+                    Text("I capitoli salvati in CBZ, PDF o cartella compariranno qui, pronti da leggere anche senza connessione.")
                 } actions: {
                     Button("Sfoglia catalogo") {
                         store.selection = .allSources
@@ -31,6 +31,7 @@ struct DownloadedLibraryView: View {
                     ForEach(groupedSeries, id: \.title) { series in
                         Section(series.title) {
                             ForEach(series.records) { rec in
+                                let progress = store.readingProgress.progress(for: rec.id)
                                 HStack(spacing: 12) {
                                     Image(systemName: iconName(for: rec.format))
                                         .font(.system(size: 16))
@@ -40,17 +41,28 @@ struct DownloadedLibraryView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(rec.chapterName)
                                             .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(progress?.isCompleted == true ? .secondary : .primary)
 
                                         HStack(spacing: 6) {
                                             Text(rec.sourceName)
                                             Text("·")
                                             Text(rec.format.displayName)
                                             Text("·")
-                                            Text("\(rec.pageCount) pp")
+                                            Text("\(rec.pageCount) \(rec.pageCount == 1 ? "pagina" : "pagine")")
                                                 .monospacedDigit()
                                             Text("·")
                                             Text(rec.formattedSize)
                                                 .monospacedDigit()
+                                            if let progress {
+                                                Text("·")
+                                                if progress.isCompleted {
+                                                    Text("Letto")
+                                                } else if progress.totalPages > 0 {
+                                                    Text("Pagina \(progress.lastPageIndex + 1) di \(progress.totalPages)")
+                                                        .monospacedDigit()
+                                                        .foregroundStyle(Color.accentColor)
+                                                }
+                                            }
                                         }
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
@@ -58,10 +70,10 @@ struct DownloadedLibraryView: View {
 
                                     Spacer()
 
-                                    Button("Apri") {
-                                        NSWorkspace.shared.open(URL(fileURLWithPath: rec.outputPath))
+                                    Button("Leggi") {
+                                        store.openLocalRecordInReader(rec)
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(.borderedProminent)
                                     .controlSize(.small)
 
                                     Button("Finder") {
@@ -81,6 +93,25 @@ struct DownloadedLibraryView: View {
                                     .help("Rimuovi dall'elenco")
                                 }
                                 .padding(.vertical, 3)
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) {
+                                    store.openLocalRecordInReader(rec)
+                                }
+                                .contextMenu {
+                                    Button("Leggi in Yume") {
+                                        store.openLocalRecordInReader(rec)
+                                    }
+                                    Button("Apri con app predefinita") {
+                                        NSWorkspace.shared.open(URL(fileURLWithPath: rec.outputPath))
+                                    }
+                                    Button("Mostra nel Finder") {
+                                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: rec.outputPath)])
+                                    }
+                                    Divider()
+                                    Button("Rimuovi dall'elenco", role: .destructive) {
+                                        store.downloadManager.removeLocalRecord(id: rec.id, deleteFromDisk: false)
+                                    }
+                                }
                             }
                         }
                     }

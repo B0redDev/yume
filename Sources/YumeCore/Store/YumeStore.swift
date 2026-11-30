@@ -2,6 +2,7 @@ import Foundation
 import Observation
 
 public enum SidebarSelection: Hashable, Sendable {
+    case library
     case allSources
     case downloads
     case downloaded
@@ -38,12 +39,16 @@ public enum LanguageFilter: String, CaseIterable, Identifiable, Sendable {
 public final class YumeStore {
     public let repositoryService: ExtensionRepositoryService
     public let downloadManager: DownloadManager
+    public let readingProgress: ReadingProgressStore
+    public let library: LibraryStore
 
     // Navigation & Filters
-    public var selection: SidebarSelection = .allSources
+    public var selection: SidebarSelection = .library
     public var browseMode: BrowseMode = .popular
     public var languageFilter: LanguageFilter = .all
     public var searchQuery: String = ""
+    public var libraryFilter: LibraryFilter = .all
+    public var librarySearchQuery: String = ""
     public var extensionSearchQuery: String = ""
     public var extensionLanguageFilter: LanguageFilter = .all
 
@@ -70,7 +75,13 @@ public final class YumeStore {
     public var isLoadingDetail: Bool = false
     public var detailError: String?
 
+    // Active Cinema Reader Session
+    public var activeReaderSession: ReaderSession?
+    public private(set) var resumingMangaId: String? = nil
+
+    private let metadataCache: MetadataDiskCache
     private var runtimeCache: [String: JSExtensionRuntime] = [:]
+    private var headerCache: [String: (headers: [String: String], baseUrl: String, fetchedAt: Date)] = [:]
     private var detailCache: [String: MangaDetail] = [:]
     private var catalogTask: Task<Void, Never>?
     private var detailTask: Task<Void, Never>?
@@ -79,12 +90,19 @@ public final class YumeStore {
 
     public init(
         repositoryService: ExtensionRepositoryService = ExtensionRepositoryService(),
-        downloadManager: DownloadManager? = nil
+        downloadManager: DownloadManager? = nil,
+        readingProgress: ReadingProgressStore? = nil,
+        library: LibraryStore? = nil,
+        metadataCache: MetadataDiskCache? = nil
     ) {
         self.repositoryService = repositoryService
         self.downloadManager = downloadManager ?? DownloadManager()
+        self.readingProgress = readingProgress ?? ReadingProgressStore()
+        self.library = library ?? LibraryStore()
+        self.metadataCache = metadataCache ?? MetadataDiskCache()
         self.repositories = repositoryService.loadRepositories()
         self.installedExtensions = repositoryService.upgradeBuiltInExtensionsIfNeeded()
+        recomputeUpdatesAvailable()
     }
 
     // MARK: - Derived State
@@ -106,7 +124,9 @@ public final class YumeStore {
         }
     }
 
-    public var updatesAvailable: [String: RemoteExtensionManifest] {
+    public private(set) var updatesAvailable: [String: RemoteExtensionManifest] = [:]
+
+    private func recomputeUpdatesAvailable() {
         var map: [String: RemoteExtensionManifest] = [:]
         let remoteByKey = Dictionary(grouping: remoteCatalog, by: \.uniqueKey)
         for ext in installedExtensions {
@@ -119,16 +139,25 @@ public final class YumeStore {
                 }
             }
         }
-        return map
+        updatesAvailable = map
     }
 
     public var hasExtensionUpdates: Bool {
         !updatesAvailable.isEmpty
     }
 
+    public var filteredLibraryEntries: [LibraryEntry] {
+        library.filteredEntries(filter: libraryFilter, query: librarySearchQuery)
+    }
+
+    public var resumeLibraryEntries: [LibraryEntry] {
+        library.resumeEntries(readingProgress: readingProgress, limit: 3)
+    }
+
     public var currentSourceTitle: String {
         switch selection {
-        case .allSources: return "Tutti i manga"
+        case .library: return "Libreria"
+        case .allSources: return "Tutte le fonti"
         case .downloads: return "In download"
         case .downloaded: return "Scaricati"
         case .extensions: return "Estensioni"
@@ -160,7 +189,12 @@ public final class YumeStore {
             UserDefaults.standard.set(true, forKey: onboardingKey)
         }
 
-        await reloadCatalog()
+        switch selection {
+        case .allSources, .source:
+            await reloadCatalog()
+        case .library, .downloads, .downloaded, .extensions:
+            break
+        }
     }
 
     public func syncRepositories() async {
@@ -171,14 +205,37 @@ public final class YumeStore {
         var aggregated: [RemoteExtensionManifest] = BuiltInExtensions.all.map(\.manifest)
         var updatedRepos = repositories
         var errors: [String] = []
+        let service = self.repositoryService
 
-        for idx in updatedRepos.indices {
-            do {
-                let manifests = try await repositoryService.fetchRepository(updatedRepos[idx])
-                updatedRepos[idx].lastSyncedAt = Date()
+        let results = await withTaskGroup(
+            of: (Int, Result<[RemoteExtensionManifest], Error>).self
+        ) { group in
+            for (idx, repo) in updatedRepos.enumerated() {
+                group.addTask {
+                    do {
+                        let manifests = try await service.fetchRepository(repo)
+                        return (idx, .success(manifests))
+                    } catch {
+                        return (idx, .failure(error))
+                    }
+                }
+            }
+
+            var collected: [(Int, Result<[RemoteExtensionManifest], Error>)] = []
+            for await item in group {
+                collected.append(item)
+            }
+            return collected
+        }
+
+        let now = Date()
+        for (idx, result) in results.sorted(by: { $0.0 < $1.0 }) {
+            switch result {
+            case .success(let manifests):
+                updatedRepos[idx].lastSyncedAt = now
                 updatedRepos[idx].extensionCount = manifests.count
                 aggregated.append(contentsOf: manifests)
-            } catch {
+            case .failure(let error):
                 errors.append("\(updatedRepos[idx].name): \(error.localizedDescription)")
             }
         }
@@ -204,6 +261,7 @@ public final class YumeStore {
 
         repositories = updatedRepos
         repositoryService.saveRepositories(updatedRepos)
+        recomputeUpdatesAvailable()
 
         if aggregated.isEmpty && !errors.isEmpty {
             repoSyncError = errors.joined(separator: "\n")
@@ -237,7 +295,9 @@ public final class YumeStore {
         do {
             let installed = try await repositoryService.installExtension(manifest)
             runtimeCache.removeValue(forKey: installed.uniqueKey)
+            invalidateHeaderCache(for: installed.uniqueKey)
             installedExtensions = repositoryService.loadInstalledExtensions()
+            recomputeUpdatesAvailable()
             return installed
         } catch {
             extensionActionError = "Installazione di \(manifest.name) fallita: \(error.localizedDescription)"
@@ -252,19 +312,16 @@ public final class YumeStore {
 
     public func removeExtension(uniqueKey: String) {
         runtimeCache.removeValue(forKey: uniqueKey)
+        invalidateHeaderCache(for: uniqueKey)
         repositoryService.removeExtension(uniqueKey: uniqueKey)
         installedExtensions = repositoryService.loadInstalledExtensions()
+        recomputeUpdatesAvailable()
         if case .source(let key) = selection, key == uniqueKey {
             selection = .allSources
         }
         catalogItems.removeAll { $0.sourceKey == uniqueKey }
         if selectedManga?.sourceKey == uniqueKey {
-            selectedManga = filteredCatalogItems.first
-            if let next = selectedManga {
-                selectManga(next)
-            } else {
-                selectedDetail = nil
-            }
+            clearSelection()
         }
     }
 
@@ -279,6 +336,29 @@ public final class YumeStore {
         let rt = try JSExtensionRuntime(installedExtension: ext, scriptSource: script)
         runtimeCache[sourceKey] = rt
         return rt
+    }
+
+    public func cachedHeaders(for sourceKey: String) async -> (headers: [String: String], baseUrl: String) {
+        let now = Date()
+        if let entry = headerCache[sourceKey],
+           now.timeIntervalSince(entry.fetchedAt) < 30 * 60 {
+            return (entry.headers, entry.baseUrl)
+        }
+        guard let rt = try? runtime(for: sourceKey) else {
+            return ([:], "")
+        }
+        let baseUrl = rt.installedExtension.baseUrl
+        let headers = await rt.getHeaders()
+        headerCache[sourceKey] = (headers, baseUrl, Date())
+        return (headers, baseUrl)
+    }
+
+    public func invalidateHeaderCache(for sourceKey: String? = nil) {
+        if let sourceKey {
+            headerCache.removeValue(forKey: sourceKey)
+        } else {
+            headerCache.removeAll()
+        }
     }
 
     // MARK: - Catalog & Search
@@ -303,7 +383,7 @@ public final class YumeStore {
             targets = installedExtensions.filter { $0.uniqueKey == key }
         case .allSources:
             targets = installedExtensions.filter { languageFilter.matches($0.lang) }
-        case .downloads, .downloaded, .extensions:
+        case .library, .downloads, .downloaded, .extensions:
             return
         }
 
@@ -371,10 +451,8 @@ public final class YumeStore {
         } else {
             var seen = Set<String>()
             catalogItems = collected.filter { seen.insert($0.id).inserted }
-            if selectedManga == nil || !catalogItems.contains(where: { $0.id == selectedManga?.id }) {
-                if let first = filteredCatalogItems.first {
-                    selectManga(first)
-                }
+            if let current = selectedManga, !catalogItems.contains(where: { $0.id == current.id }) {
+                clearSelection()
             }
         }
 
@@ -387,6 +465,15 @@ public final class YumeStore {
     }
 
     // MARK: - Detail & Downloads
+
+    public func clearSelection() {
+        detailTask?.cancel()
+        detailTask = nil
+        selectedManga = nil
+        selectedDetail = nil
+        isLoadingDetail = false
+        detailError = nil
+    }
 
     public func selectManga(_ manga: MangaSummary) {
         selectedManga = manga
@@ -401,38 +488,80 @@ public final class YumeStore {
         selectedDetail = nil
         detailTask?.cancel()
         detailTask = Task { [weak self] in
-            await self?.fetchDetail(for: manga)
+            guard let self else { return }
+
+            if let diskCached = await self.metadataCache.loadDetail(for: manga.id) {
+                if Task.isCancelled || self.selectedManga?.id != manga.id { return }
+                self.detailCache[manga.id] = diskCached.detail
+                self.selectedDetail = diskCached.detail
+                self.isLoadingDetail = false
+                self.syncLibraryMetadataIfSaved(manga: manga, detail: diskCached.detail)
+
+                guard diskCached.isStale else { return }
+                await self.fetchDetail(for: manga, silent: true)
+                return
+            }
+
+            if Task.isCancelled { return }
+            await self.fetchDetail(for: manga, silent: false)
         }
     }
 
-    private func fetchDetail(for manga: MangaSummary) async {
-        isLoadingDetail = true
-        detailError = nil
-        defer { isLoadingDetail = false }
+    private func fetchDetail(for manga: MangaSummary, silent: Bool) async {
+        if !silent {
+            isLoadingDetail = true
+            detailError = nil
+        }
+        defer {
+            if !silent && selectedManga?.id == manga.id {
+                isLoadingDetail = false
+            }
+        }
 
         do {
             let rt = try runtime(for: manga.sourceKey)
             let detail = try await rt.getDetail(url: manga.link)
             if Task.isCancelled { return }
             detailCache[manga.id] = detail
+            await metadataCache.saveDetail(detail, for: manga.id)
+            syncLibraryMetadataIfSaved(manga: manga, detail: detail)
             if selectedManga?.id == manga.id {
                 selectedDetail = detail
+                detailError = nil
             }
         } catch is CancellationError {
             return
         } catch {
-            if selectedManga?.id == manga.id {
+            if !silent && selectedManga?.id == manga.id {
                 detailError = error.localizedDescription
             }
         }
     }
 
+    private func syncLibraryMetadataIfSaved(manga: MangaSummary, detail: MangaDetail) {
+        guard library.contains(mangaId: manga.id) else { return }
+        let enriched = MangaSummary(
+            sourceKey: manga.sourceKey,
+            sourceName: manga.sourceName,
+            sourceLang: manga.sourceLang,
+            name: detail.name.isEmpty ? manga.name : detail.name,
+            link: manga.link,
+            imageUrl: detail.imageUrl.isEmpty ? manga.imageUrl : detail.imageUrl,
+            author: detail.author.isEmpty ? manga.author : detail.author,
+            description: detail.description.isEmpty ? manga.description : detail.description,
+            status: detail.status == .unknown ? manga.status : detail.status,
+            genres: detail.genres.isEmpty ? manga.genres : detail.genres
+        )
+        library.updateMetadata(for: enriched, chapterCount: detail.chapters.count)
+    }
+
     public func handleSelectionChange(_ newValue: SidebarSelection) {
         guard !suppressAutoReload else { return }
+        clearSelection()
         switch newValue {
         case .allSources, .source:
             Task { await reloadCatalog() }
-        case .downloads, .downloaded, .extensions:
+        case .library, .downloads, .downloaded, .extensions:
             break
         }
     }
@@ -477,5 +606,231 @@ public final class YumeStore {
             guard let self else { throw JSExtensionError.missingResult(source: sourceKey, method: "runtime") }
             return try await MainActor.run { try self.runtime(for: sourceKey) }
         }
+    }
+
+    // MARK: - Chapter Reader
+
+    public func openChapterInReader(
+        _ chapter: ChapterInfo,
+        manga: MangaSummary,
+        allChapters: [ChapterInfo]
+    ) {
+        let sourceChapters = allChapters.isEmpty ? [chapter] : allChapters
+        let entries = sourceChapters.map { ch in
+            ReaderChapterEntry(
+                sourceKey: manga.sourceKey,
+                sourceName: manga.sourceName,
+                chapterName: ch.name,
+                chapterUrl: ch.url,
+                chapterNumber: ch.chapterNumber,
+                dateLabel: ch.formattedDate,
+                scanlator: ch.scanlator,
+                localRecord: downloadManager.recordForChapter(sourceKey: manga.sourceKey, chapterUrl: ch.url)
+            )
+        }
+        let ordered = ReaderChapterOrdering.normalizeReadingOrder(entries)
+        let activeIndex = ordered.firstIndex(where: { $0.chapterUrl == chapter.url }) ?? 0
+        library.markReadActivity(for: manga.id)
+        activeReaderSession = ReaderSession(
+            seriesTitle: manga.name,
+            seriesKey: manga.id,
+            manga: manga,
+            chapters: ordered,
+            activeChapterIndex: activeIndex
+        )
+    }
+
+    public func resumeReadingInReader(for manga: MangaSummary) async {
+        guard resumingMangaId == nil else { return }
+        resumingMangaId = manga.id
+        defer { resumingMangaId = nil }
+
+        if let cached = detailCache[manga.id], !cached.chapters.isEmpty,
+           let target = recommendedChapterToRead(for: manga, chapters: cached.chapters) {
+            openChapterInReader(target.chapter, manga: manga, allChapters: cached.chapters)
+            return
+        }
+
+        if let diskCached = await metadataCache.loadDetail(for: manga.id),
+           !diskCached.detail.chapters.isEmpty,
+           let target = recommendedChapterToRead(for: manga, chapters: diskCached.detail.chapters) {
+            detailCache[manga.id] = diskCached.detail
+            syncLibraryMetadataIfSaved(manga: manga, detail: diskCached.detail)
+            openChapterInReader(target.chapter, manga: manga, allChapters: diskCached.detail.chapters)
+            if diskCached.isStale {
+                Task { [weak self] in
+                    await self?.fetchDetail(for: manga, silent: true)
+                }
+            }
+            return
+        }
+
+        do {
+            let rt = try runtime(for: manga.sourceKey)
+            let detail = try await rt.getDetail(url: manga.link)
+            detailCache[manga.id] = detail
+            await metadataCache.saveDetail(detail, for: manga.id)
+            syncLibraryMetadataIfSaved(manga: manga, detail: detail)
+            if selectedManga?.id == manga.id {
+                selectedDetail = detail
+                detailError = nil
+            }
+            if !detail.chapters.isEmpty,
+               let target = recommendedChapterToRead(for: manga, chapters: detail.chapters) {
+                openChapterInReader(target.chapter, manga: manga, allChapters: detail.chapters)
+                return
+            }
+        } catch {
+            // Fall through to local offline downloads before showing inspector error.
+        }
+
+        let localRecords = downloadManager.localRecords.filter {
+            $0.sourceKey == manga.sourceKey
+                && $0.mangaTitle == manga.name
+                && FileManager.default.fileExists(atPath: $0.outputPath)
+        }
+        if !localRecords.isEmpty {
+            let sorted = ReaderChapterOrdering.sortLocalRecordsForReading(localRecords)
+            if let latest = readingProgress.latestProgress(forSeriesKey: manga.id),
+               let matchIdx = sorted.firstIndex(where: { $0.id == latest.chapterId }) {
+                let targetIdx = latest.isCompleted && sorted.indices.contains(matchIdx + 1) ? matchIdx + 1 : matchIdx
+                openLocalRecordInReader(sorted[targetIdx])
+            } else {
+                openLocalRecordInReader(sorted[0])
+            }
+            return
+        }
+
+        selectManga(manga)
+    }
+
+    public func openLocalRecordInReader(_ record: LocalDownloadRecord) {
+        let seriesRecords = downloadManager.localRecords.filter {
+            $0.mangaTitle == record.mangaTitle
+                && (FileManager.default.fileExists(atPath: $0.outputPath) || $0.id == record.id)
+        }
+        let sorted = ReaderChapterOrdering.sortLocalRecordsForReading(
+            seriesRecords.isEmpty ? [record] : seriesRecords
+        )
+        let entries = sorted.map { rec in
+            ReaderChapterEntry(
+                sourceKey: rec.sourceKey,
+                sourceName: rec.sourceName,
+                chapterName: rec.chapterName,
+                chapterUrl: rec.chapterUrl,
+                chapterNumber: ChapterInfo.parseChapterNumber(from: rec.chapterName),
+                dateLabel: nil,
+                scanlator: nil,
+                localRecord: rec
+            )
+        }
+        let activeIndex = sorted.firstIndex(where: { $0.id == record.id }) ?? 0
+        activeReaderSession = ReaderSession(
+            seriesTitle: record.mangaTitle,
+            seriesKey: "\(record.sourceKey)::\(record.mangaTitle)",
+            manga: nil,
+            chapters: entries,
+            activeChapterIndex: activeIndex
+        )
+    }
+
+    public func closeReader() {
+        readingProgress.flushSync()
+        activeReaderSession = nil
+    }
+
+    public func loadReaderPages(for entry: ReaderChapterEntry) async throws -> [ReaderPageItem] {
+        let items: [ReaderPageItem]
+
+        if let record = entry.localRecord {
+            let url = URL(fileURLWithPath: record.outputPath)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                throw ChapterReaderError.fileNotFound(url.path)
+            }
+            switch record.format {
+            case .cbz:
+                let descriptors = try await Task.detached(priority: .userInitiated) {
+                    try CBZReader.listImageEntries(at: url)
+                }.value
+                items = descriptors.enumerated().map { idx, desc in
+                    ReaderPageItem.cbz(index: idx, url: url, entry: desc)
+                }
+            case .pdf:
+                let count = try await Task.detached(priority: .userInitiated) {
+                    try PDFChapterReader.pageCount(at: url)
+                }.value
+                items = (0..<count).map { idx in
+                    ReaderPageItem.pdf(index: idx, url: url, pdfPageIndex: idx)
+                }
+            case .folder:
+                let fileURLs = try await Task.detached(priority: .userInitiated) {
+                    try FolderChapterReader.listImageURLs(at: url)
+                }.value
+                items = fileURLs.enumerated().map { idx, fileURL in
+                    ReaderPageItem.file(index: idx, url: fileURL)
+                }
+            }
+        } else {
+            let rt = try runtime(for: entry.sourceKey)
+            let remotePages = try await rt.getPageList(url: entry.chapterUrl)
+            let sourceHeaders = await rt.getHeaders()
+            let baseUrl = rt.installedExtension.baseUrl
+
+            items = remotePages.enumerated().map { idx, page in
+                let mergedHeaders = sourceHeaders.merging(page.headers) { _, pageValue in pageValue }
+                let normalizedPage = PageItem(index: idx, url: page.url, headers: mergedHeaders)
+                return ReaderPageItem.remote(
+                    index: idx,
+                    page: normalizedPage,
+                    headers: mergedHeaders,
+                    baseUrl: baseUrl
+                )
+            }
+        }
+
+        guard !items.isEmpty else {
+            throw ChapterReaderError.noReadablePages
+        }
+        return items
+    }
+
+    public func recommendedChapterToRead(
+        for manga: MangaSummary,
+        chapters: [ChapterInfo]
+    ) -> (chapter: ChapterInfo, isResume: Bool)? {
+        guard !chapters.isEmpty else { return nil }
+
+        let entries = chapters.map {
+            ReaderChapterEntry(
+                sourceKey: manga.sourceKey,
+                sourceName: manga.sourceName,
+                chapterName: $0.name,
+                chapterUrl: $0.url,
+                chapterNumber: $0.chapterNumber
+            )
+        }
+        let orderedEntries = ReaderChapterOrdering.normalizeReadingOrder(entries)
+        let byUrl = Dictionary(chapters.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        let orderedChapters = orderedEntries.compactMap { byUrl[$0.chapterUrl] }
+        guard !orderedChapters.isEmpty else { return nil }
+
+        let seriesLatest = readingProgress.latestProgress(forSeriesKey: manga.id)
+            ?? orderedChapters
+                .compactMap { readingProgress.progress(for: "\(manga.sourceKey)::\($0.url)") }
+                .max(by: { $0.updatedAt < $1.updatedAt })
+
+        if let latest = seriesLatest,
+           let matchIndex = orderedChapters.firstIndex(where: { "\(manga.sourceKey)::\($0.url)" == latest.chapterId }) {
+            if !latest.isCompleted {
+                return (orderedChapters[matchIndex], true)
+            }
+            let nextIndex = matchIndex + 1
+            if orderedChapters.indices.contains(nextIndex) {
+                return (orderedChapters[nextIndex], true)
+            }
+            return (orderedChapters[matchIndex], true)
+        }
+
+        return (orderedChapters[0], false)
     }
 }

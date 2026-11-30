@@ -71,14 +71,30 @@ struct CatalogGridView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         LazyVGrid(columns: columns, spacing: 20) {
                             ForEach(store.filteredCatalogItems) { manga in
+                                let inLibrary = store.library.contains(mangaId: manga.id)
                                 MangaGridCard(
                                     manga: manga,
                                     isSelected: store.selectedManga?.id == manga.id,
+                                    isInLibrary: inLibrary,
                                     downloadedCount: downloadedCount(for: manga),
                                     store: store
                                 )
                                 .onTapGesture {
-                                    store.selectManga(manga)
+                                    if store.selectedManga?.id == manga.id {
+                                        store.clearSelection()
+                                    } else {
+                                        store.selectManga(manga)
+                                    }
+                                }
+                                .contextMenu {
+                                    Button {
+                                        store.library.toggle(manga)
+                                    } label: {
+                                        Label(
+                                            inLibrary ? "Rimuovi dalla libreria" : "Aggiungi alla libreria",
+                                            systemImage: inLibrary ? "bookmark.slash" : "bookmark"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -134,6 +150,7 @@ struct CatalogGridView: View {
         )) {
             if let target = browserTarget {
                 WebViewCookieSheet(title: target.title, url: target.url) {
+                    store.invalidateHeaderCache(for: activeSourceExtension?.uniqueKey)
                     Task { await store.reloadCatalog() }
                 }
             }
@@ -141,37 +158,53 @@ struct CatalogGridView: View {
     }
 
     private func downloadedCount(for manga: MangaSummary) -> Int {
-        store.downloadManager.localRecords.filter {
-            $0.sourceKey == manga.sourceKey && $0.mangaTitle == manga.name
-        }.count
+        store.downloadManager.downloadedCount(sourceKey: manga.sourceKey, mangaTitle: manga.name)
     }
 }
 
 private struct MangaGridCard: View {
     let manga: MangaSummary
     let isSelected: Bool
+    let isInLibrary: Bool
     let downloadedCount: Int
     let store: YumeStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            ZStack(alignment: .topTrailing) {
-                AuthenticatedCoverImage(
-                    urlString: manga.imageUrl,
-                    sourceKey: manga.sourceKey,
-                    title: manga.name,
-                    store: store
-                )
-                .aspectRatio(180.0 / 256.0, contentMode: .fit)
+            AuthenticatedCoverImage(
+                urlString: manga.imageUrl,
+                sourceKey: manga.sourceKey,
+                title: manga.name,
+                store: store,
+                maxPixelSize: 400
+            )
+            .aspectRatio(180.0 / 256.0, contentMode: .fit)
+            .overlay(alignment: .top) {
+                if isInLibrary || downloadedCount > 0 {
+                    HStack(spacing: 4) {
+                        if isInLibrary {
+                            Label("In libreria", systemImage: "bookmark.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .lineLimit(1)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Color.accentColor.opacity(0.92), in: Capsule())
+                                .foregroundStyle(.white)
+                        }
 
-                if downloadedCount > 0 {
-                    Text("\(downloadedCount) scaricati")
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(.black.opacity(0.75), in: Capsule())
-                        .foregroundStyle(.white)
-                        .padding(7)
+                        Spacer(minLength: 4)
+
+                        if downloadedCount > 0 {
+                            Text("\(downloadedCount) scaricati")
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .lineLimit(1)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(.black.opacity(0.75), in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .padding(7)
                 }
             }
 

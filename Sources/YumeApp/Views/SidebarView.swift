@@ -7,13 +7,13 @@ struct SidebarView: View {
     var body: some View {
         List(selection: $store.selection) {
             Section("Libreria") {
-                NavigationLink(value: SidebarSelection.allSources) {
+                NavigationLink(value: SidebarSelection.library) {
                     Label {
                         HStack {
-                            Text("Tutti i manga")
+                            Text("I miei manga")
                             Spacer()
-                            if !store.catalogItems.isEmpty {
-                                Text("\(store.filteredCatalogItems.count)")
+                            if !store.library.entries.isEmpty {
+                                Text("\(store.library.entries.count)")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
@@ -57,7 +57,23 @@ struct SidebarView: View {
                 }
             }
 
-            Section("Fonti installate") {
+            Section("Esplora") {
+                NavigationLink(value: SidebarSelection.allSources) {
+                    Label {
+                        HStack {
+                            Text("Tutte le fonti")
+                            Spacer()
+                            if !store.catalogItems.isEmpty {
+                                Text("\(store.filteredCatalogItems.count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: "globe")
+                    }
+                }
+
                 if store.installedExtensions.isEmpty {
                     Text("Nessuna fonte installata")
                         .font(.caption)

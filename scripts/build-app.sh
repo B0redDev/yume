@@ -82,5 +82,10 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
 </plist>
 EOF
 
+xattr -cr "$APP_DIR" 2>/dev/null || true
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --deep --sign - "$APP_DIR"
+fi
+
 touch "$APP_DIR"
 echo "==> Bundle ready: $APP_DIR"

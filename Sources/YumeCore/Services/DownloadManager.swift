@@ -4,8 +4,12 @@ import Observation
 @MainActor
 @Observable
 public final class DownloadManager {
-    public private(set) var tasks: [DownloadTaskItem] = []
-    public private(set) var localRecords: [LocalDownloadRecord] = []
+    public private(set) var tasks: [DownloadTaskItem] = [] {
+        didSet { rebuildTasksIndex() }
+    }
+    public private(set) var localRecords: [LocalDownloadRecord] = [] {
+        didSet { rebuildRecordsIndex() }
+    }
 
     public var exportFormat: ExportFormat {
         didSet { UserDefaults.standard.set(exportFormat.rawValue, forKey: "yume.exportFormat") }
@@ -26,6 +30,10 @@ public final class DownloadManager {
 
     private let recordsFile: URL
     private let session: URLSession
+    private let ioQueue = DispatchQueue(label: "dev.yume.downloads.io", qos: .utility)
+    private var tasksById: [String: DownloadTaskItem] = [:]
+    private var recordsById: [String: LocalDownloadRecord] = [:]
+    private var downloadedCountByMangaKey: [String: Int] = [:]
     private var runningSwiftTasks: [String: Task<Void, Never>] = [:]
     private var runtimeProvider: ((String) async throws -> JSExtensionRuntime)?
 
@@ -113,13 +121,36 @@ public final class DownloadManager {
     }
 
     public func taskForChapter(sourceKey: String, chapterUrl: String) -> DownloadTaskItem? {
-        let id = "\(sourceKey)::\(chapterUrl)"
-        return tasks.first { $0.id == id }
+        tasksById["\(sourceKey)::\(chapterUrl)"]
     }
 
     public func recordForChapter(sourceKey: String, chapterUrl: String) -> LocalDownloadRecord? {
-        let id = "\(sourceKey)::\(chapterUrl)"
-        return localRecords.first { $0.id == id && FileManager.default.fileExists(atPath: $0.outputPath) }
+        recordsById["\(sourceKey)::\(chapterUrl)"]
+    }
+
+    public func downloadedCount(sourceKey: String, mangaTitle: String) -> Int {
+        downloadedCountByMangaKey["\(sourceKey)::\(mangaTitle)"] ?? 0
+    }
+
+    private func rebuildTasksIndex() {
+        var map: [String: DownloadTaskItem] = [:]
+        map.reserveCapacity(tasks.count)
+        for item in tasks {
+            map[item.id] = item
+        }
+        tasksById = map
+    }
+
+    private func rebuildRecordsIndex() {
+        var byId: [String: LocalDownloadRecord] = [:]
+        var counts: [String: Int] = [:]
+        byId.reserveCapacity(localRecords.count)
+        for rec in localRecords {
+            byId[rec.id] = rec
+            counts["\(rec.sourceKey)::\(rec.mangaTitle)", default: 0] += 1
+        }
+        recordsById = byId
+        downloadedCountByMangaKey = counts
     }
 
     // MARK: - Queue Controls
@@ -524,16 +555,33 @@ public final class DownloadManager {
 
     // MARK: - Local Records Persistence
 
+    public func flushSync() {
+        let snapshot = localRecords
+        let target = recordsFile
+        ioQueue.sync {
+            Self.writeRecords(snapshot, to: target)
+        }
+    }
+
     private func loadLocalRecords() {
         guard let data = try? Data(contentsOf: recordsFile),
               let decoded = try? JSONDecoder().decode([LocalDownloadRecord].self, from: data) else {
             return
         }
         localRecords = decoded.filter { FileManager.default.fileExists(atPath: $0.outputPath) }
+        rebuildRecordsIndex()
     }
 
     private func saveLocalRecords() {
-        guard let data = try? JSONEncoder().encode(localRecords) else { return }
-        try? data.write(to: recordsFile, options: .atomic)
+        let snapshot = localRecords
+        let target = recordsFile
+        ioQueue.async {
+            Self.writeRecords(snapshot, to: target)
+        }
+    }
+
+    nonisolated private static func writeRecords(_ records: [LocalDownloadRecord], to url: URL) {
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 }

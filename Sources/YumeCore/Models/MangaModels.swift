@@ -57,6 +57,26 @@ public struct MangaSummary: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
+private enum ChapterDateFormatter {
+    private static let lock = NSLock()
+    private static let formatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "it_IT")
+        fmt.dateStyle = .medium
+        fmt.timeStyle = .none
+        return fmt
+    }()
+
+    static func format(raw: String?) -> String? {
+        guard let raw, let ms = Double(raw), ms > 0 else { return nil }
+        let seconds = ms > 10_000_000_000 ? ms / 1000.0 : ms
+        let date = Date(timeIntervalSince1970: seconds)
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.string(from: date)
+    }
+}
+
 public struct ChapterInfo: Identifiable, Hashable, Codable, Sendable {
     public var id: String { url }
     public let name: String
@@ -64,6 +84,22 @@ public struct ChapterInfo: Identifiable, Hashable, Codable, Sendable {
     public let dateUpload: String?
     public let scanlator: String?
     public let chapterNumber: Double?
+    public let formattedDate: String?
+
+    private static let chapterRegex = try? NSRegularExpression(
+        pattern: #"(?i)(?:ch(?:apter)?|cap(?:itolo)?|ep(?:isode)?|#)\s*[:.]?\s*(\d+(?:[.,]\d+)?)"#
+    )
+    private static let fallbackNumberRegex = try? NSRegularExpression(
+        pattern: #"(\d+(?:[.,]\d+)?)"#
+    )
+
+    private enum CodingKeys: String, CodingKey {
+        case name
+        case url
+        case dateUpload
+        case scanlator
+        case chapterNumber
+    }
 
     public init(
         name: String,
@@ -77,28 +113,41 @@ public struct ChapterInfo: Identifiable, Hashable, Codable, Sendable {
         self.dateUpload = dateUpload
         self.scanlator = scanlator
         self.chapterNumber = chapterNumber ?? ChapterInfo.parseChapterNumber(from: name)
+        self.formattedDate = ChapterDateFormatter.format(raw: dateUpload)
     }
 
-    public var formattedDate: String? {
-        guard let raw = dateUpload, let ms = Double(raw), ms > 0 else { return nil }
-        let seconds = ms > 10_000_000_000 ? ms / 1000.0 : ms
-        let date = Date(timeIntervalSince1970: seconds)
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "it_IT")
-        fmt.dateStyle = .medium
-        fmt.timeStyle = .none
-        return fmt.string(from: date)
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let name = try container.decode(String.self, forKey: .name)
+        let url = try container.decode(String.self, forKey: .url)
+        let dateUpload = try container.decodeIfPresent(String.self, forKey: .dateUpload)
+        let scanlator = try container.decodeIfPresent(String.self, forKey: .scanlator)
+        let chapterNumber = try container.decodeIfPresent(Double.self, forKey: .chapterNumber)
+        self.init(
+            name: name,
+            url: url,
+            dateUpload: dateUpload,
+            scanlator: scanlator,
+            chapterNumber: chapterNumber
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(url, forKey: .url)
+        try container.encodeIfPresent(dateUpload, forKey: .dateUpload)
+        try container.encodeIfPresent(scanlator, forKey: .scanlator)
+        try container.encodeIfPresent(chapterNumber, forKey: .chapterNumber)
     }
 
     public static func parseChapterNumber(from title: String) -> Double? {
-        let pattern = #"(?i)(?:ch(?:apter)?|cap(?:itolo)?|ep(?:isode)?|#)\s*[:.]?\s*(\d+(?:[.,]\d+)?)"#
-        if let regex = try? NSRegularExpression(pattern: pattern),
+        if let regex = chapterRegex,
            let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
            let range = Range(match.range(at: 1), in: title) {
             return Double(title[range].replacingOccurrences(of: ",", with: "."))
         }
-        let fallbackPattern = #"(\d+(?:[.,]\d+)?)"#
-        if let regex = try? NSRegularExpression(pattern: fallbackPattern),
+        if let regex = fallbackNumberRegex,
            let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
            let range = Range(match.range(at: 1), in: title) {
             return Double(title[range].replacingOccurrences(of: ",", with: "."))
@@ -107,7 +156,7 @@ public struct ChapterInfo: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-public struct MangaDetail: Sendable {
+public struct MangaDetail: Codable, Sendable {
     public let name: String
     public let link: String
     public let imageUrl: String
