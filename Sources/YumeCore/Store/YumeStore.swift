@@ -452,14 +452,14 @@ public final class YumeStore {
         lastRemoteSearchQuery = query
         let mode = browseMode
 
-        var collected: [MangaSummary] = []
+        var pages: [[MangaSummary]] = Array(repeating: [], count: targets.count)
         var anyNext = false
         var errors: [String] = []
 
-        await withTaskGroup(of: (String, Result<MangaPageResult, Error>).self) { group in
-            for ext in targets {
+        await withTaskGroup(of: (Int, String, Result<MangaPageResult, Error>).self) { group in
+            for (index, ext) in targets.enumerated() {
                 group.addTask { [weak self] in
-                    guard let self else { return (ext.name, .success(MangaPageResult(list: [], hasNextPage: false))) }
+                    guard let self else { return (index, ext.name, .success(MangaPageResult(list: [], hasNextPage: false))) }
                     do {
                         let rt = try await MainActor.run { try self.runtime(for: ext.uniqueKey) }
                         let res: MangaPageResult
@@ -470,23 +470,25 @@ public final class YumeStore {
                         } else {
                             res = try await rt.getPopular(page: page)
                         }
-                        return (ext.name, .success(res))
+                        return (index, ext.name, .success(res))
                     } catch {
-                        return (ext.name, .failure(error))
+                        return (index, ext.name, .failure(error))
                     }
                 }
             }
 
-            for await (name, result) in group {
+            for await (index, name, result) in group {
                 switch result {
                 case .success(let pageRes):
-                    collected.append(contentsOf: pageRes.list)
+                    pages[index] = pageRes.list
                     if pageRes.hasNextPage { anyNext = true }
                 case .failure(let err):
                     errors.append("\(name): \(err.localizedDescription)")
                 }
             }
         }
+        // Arrival order would reshuffle the grid on every load.
+        let collected = MangaMatching.interleavedByRank(pages)
 
         // A newer load (a reload during "load more") owns the list and the loading flag.
         guard catalogLoadID == loadID else { return }

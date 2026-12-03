@@ -3,13 +3,16 @@ import Foundation
 /// The same series offered by several sources; `members[0]` is the one shown first.
 public struct MangaGroup: Identifiable, Hashable, Sendable {
     public let members: [MangaSummary]
+    /// The member that appeared first in the catalog, so the id survives a later page adding a
+    /// member that `members` puts in front.
+    public let id: String
 
-    public init(members: [MangaSummary]) {
+    public init(members: [MangaSummary], id: String? = nil) {
         precondition(!members.isEmpty, "a group holds at least one manga")
         self.members = members
+        self.id = id ?? members[0].id
     }
 
-    public var id: String { members[0].id }
     public var primary: MangaSummary { members[0] }
     public var isMerged: Bool { members.count > 1 }
 
@@ -56,7 +59,21 @@ public enum MangaMatching {
             }
         }
 
-        return buckets.map { MangaGroup(members: ordered($0, preferredLanguage: preferredLanguage)) }
+        return buckets.map { MangaGroup(members: ordered($0, preferredLanguage: preferredLanguage), id: $0[0].id) }
+    }
+
+    /// Every source's first title, then every second, and so on, in the given source order:
+    /// a mixed ranking that does not depend on which source answered first.
+    public static func interleavedByRank(_ lists: [[MangaSummary]]) -> [MangaSummary] {
+        let longest = lists.map(\.count).max() ?? 0
+        var result: [MangaSummary] = []
+        result.reserveCapacity(lists.reduce(0) { $0 + $1.count })
+        for rank in 0..<longest {
+            for list in lists where rank < list.count {
+                result.append(list[rank])
+            }
+        }
+        return result
     }
 
     /// Stable: members in the preferred language come first, otherwise the catalog order holds.

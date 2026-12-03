@@ -57,4 +57,23 @@ struct MangaMatchingTests {
             Self.manga("Frieren", source: "b", author: rhs)
         ))
     }
+
+    @Test func interleavesSourcesByRankInSourceOrder() {
+        let a = ["A1", "A2", "A3"].map { Self.manga($0, source: "a") }
+        let b = [Self.manga("B1", source: "b")]
+        let c = ["C1", "C2"].map { Self.manga($0, source: "c") }
+
+        #expect(MangaMatching.interleavedByRank([a, b, c]).map(\.name) == ["A1", "B1", "C1", "A2", "C2", "A3"])
+    }
+
+    @Test func keepsAGroupIdWhenALaterPageAddsAPreferredMember() {
+        let english = Self.manga("One Piece", source: "mangadex_en", lang: "EN")
+        let italian = Self.manga("One Piece", source: "mangaworld_it", lang: "IT")
+
+        let firstPage = MangaMatching.group([english], preferredLanguage: "it")
+        let withSecondPage = MangaMatching.group([english, italian], preferredLanguage: "it")
+
+        #expect(withSecondPage[0].primary.id == italian.id)
+        #expect(withSecondPage[0].id == firstPage[0].id)
+    }
 }
