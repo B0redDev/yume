@@ -10,9 +10,9 @@ public enum ReaderLayoutMode: String, Codable, CaseIterable, Identifiable, Hasha
 
     public var displayName: String {
         switch self {
-        case .single: return "Singola"
-        case .spread: return "Doppia"
-        case .webtoon: return "Scorrimento"
+        case .single: return L10n.text("Single page")
+        case .spread: return L10n.text("Two pages")
+        case .webtoon: return L10n.text("Continuous")
         }
     }
 
@@ -33,15 +33,15 @@ public enum ReadingDirection: String, Codable, CaseIterable, Identifiable, Hasha
 
     public var displayName: String {
         switch self {
-        case .rtl: return "Da destra a sinistra"
-        case .ltr: return "Da sinistra a destra"
+        case .rtl: return L10n.text("Right to left")
+        case .ltr: return L10n.text("Left to right")
         }
     }
 
     public var shortLabel: String {
         switch self {
-        case .rtl: return "RTL"
-        case .ltr: return "LTR"
+        case .rtl: return L10n.text("RTL")
+        case .ltr: return L10n.text("LTR")
         }
     }
 }
@@ -54,8 +54,8 @@ public enum ReaderFitMode: String, Codable, CaseIterable, Identifiable, Hashable
 
     public var displayName: String {
         switch self {
-        case .height: return "Altezza"
-        case .width: return "Larghezza"
+        case .height: return L10n.text("Height")
+        case .width: return L10n.text("Width")
         }
     }
 }
@@ -68,8 +68,8 @@ public enum ReaderBackdrop: String, Codable, CaseIterable, Identifiable, Hashabl
 
     public var displayName: String {
         switch self {
-        case .black: return "Nero"
-        case .graphite: return "Grafite"
+        case .black: return L10n.text("Black")
+        case .graphite: return L10n.text("Graphite")
         }
     }
 }
@@ -82,8 +82,8 @@ public enum ReaderPaperTone: String, Codable, CaseIterable, Identifiable, Hashab
 
     public var displayName: String {
         switch self {
-        case .standard: return "Bianca"
-        case .warm: return "Carta calda"
+        case .standard: return L10n.text("White")
+        case .warm: return L10n.text("Warm")
         }
     }
 }
@@ -351,6 +351,49 @@ public final class ReadingProgressStore {
         progressByChapterId[chapterId] = record
         persistProgress()
         return added
+    }
+
+    /// Marking unread drops the record unless it still holds bookmarks.
+    public func setCompleted(
+        _ completed: Bool,
+        chapterId: String,
+        seriesKey: String,
+        chapterName: String,
+        at date: Date = Date()
+    ) {
+        var record = progressByChapterId[chapterId] ?? ChapterReadingProgress(
+            chapterId: chapterId,
+            seriesKey: seriesKey,
+            chapterName: chapterName,
+            lastPageIndex: 0,
+            totalPages: 0,
+            isCompleted: false
+        )
+        if !completed && record.bookmarkedPages.isEmpty {
+            progressByChapterId[chapterId] = nil
+        } else {
+            record.isCompleted = completed
+            record.lastPageIndex = completed ? max(0, record.totalPages - 1) : 0
+            record.updatedAt = date
+            progressByChapterId[chapterId] = record
+        }
+        persistProgress()
+    }
+
+    /// Carries reading state to the same chapter on another source. Bookmarks stay behind:
+    /// page numbers differ between scans.
+    public func copyProgress(_ record: ChapterReadingProgress, toChapterId chapterId: String, seriesKey: String, chapterName: String) {
+        guard progressByChapterId[chapterId] == nil else { return }
+        progressByChapterId[chapterId] = ChapterReadingProgress(
+            chapterId: chapterId,
+            seriesKey: seriesKey,
+            chapterName: chapterName,
+            lastPageIndex: record.lastPageIndex,
+            totalPages: record.totalPages,
+            isCompleted: record.isCompleted,
+            updatedAt: record.updatedAt
+        )
+        persistProgress()
     }
 
     public func isBookmarked(chapterId: String, pageIndex: Int) -> Bool {

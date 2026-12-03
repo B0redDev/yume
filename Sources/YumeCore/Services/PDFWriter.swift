@@ -9,9 +9,9 @@ public enum PDFWriterError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .noValidImages:
-            return "Nessuna immagine valida da convertire in PDF."
+            return L10n.text("No valid images to convert to PDF.")
         case .writeFailed(let path):
-            return "Impossibile scrivere il file PDF in \(path)."
+            return L10n.text("Could not write the PDF to \(path).")
         }
     }
 }

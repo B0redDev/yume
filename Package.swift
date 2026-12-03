@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Yume",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v14)
     ],
@@ -19,11 +20,13 @@ let package = Package(
             dependencies: [
                 .product(name: "SwiftSoup", package: "SwiftSoup")
             ],
+            resources: [.process("Resources")],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],
             linkerSettings: [
                 .linkedFramework("JavaScriptCore"),
+                .linkedFramework("WebKit"),
                 .linkedFramework("PDFKit"),
                 .linkedFramework("CryptoKit"),
                 .linkedLibrary("z")
@@ -32,6 +35,7 @@ let package = Package(
         .executableTarget(
             name: "YumeApp",
             dependencies: ["YumeCore"],
+            resources: [.process("Resources")],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],

@@ -10,7 +10,7 @@ final class LiveExtensionSmokeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let service = ExtensionRepositoryService(baseDirectory: tempDir)
-        let repo = ExtensionRepository.defaultRepositories[0]
+        let repo = ExtensionRepository.yumeLibrary
 
         let manifests: [RemoteExtensionManifest]
         do {
@@ -19,12 +19,7 @@ final class LiveExtensionSmokeTests: XCTestCase {
             throw XCTSkip("Rete non disponibile per il test live: \(error.localizedDescription)")
         }
 
-        XCTAssertGreaterThan(manifests.count, 10)
-        guard let mangadex = manifests.first(where: { $0.uniqueKey == "mangadex_en" })
-            ?? manifests.first(where: { $0.uniqueKey == "mangadex_it" }) else {
-            XCTFail("MangaDex JS non trovato nel repository m2k3a")
-            return
-        }
+        let mangadex = try XCTUnwrap(manifests.first { $0.uniqueKey == "mangadex_en" })
 
         let installed = try await service.installExtension(mangadex)
         let script = try service.loadScript(for: installed)
@@ -59,7 +54,7 @@ final class LiveExtensionSmokeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let service = ExtensionRepositoryService(baseDirectory: tempDir)
-        let repo = ExtensionRepository.defaultRepositories[1] // Swakshan
+        let repo = try XCTUnwrap(ExtensionRepository.defaultRepositories.first { $0.name == "Swakshan (Wotaku)" })
 
         let manifests: [RemoteExtensionManifest]
         do {
@@ -89,17 +84,14 @@ final class LiveExtensionSmokeTests: XCTestCase {
 
     func testLiveMangaWorldMeITExtension() async throws {
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("yume_live_mw_builtin_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("yume_live_mw_\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let service = ExtensionRepositoryService(baseDirectory: tempDir)
-        guard let builtIn = BuiltInExtensions.entry(forUniqueKey: "mangaworld_it") else {
-            XCTFail("Built-in mangaworld_it non trovato")
-            return
-        }
-
-        let installed = try await service.installExtension(builtIn.manifest)
+        let manifests = try await service.fetchRepository(.yumeLibrary)
+        let mangaWorld = try XCTUnwrap(manifests.first { $0.uniqueKey == "mangaworld_it" })
+        let installed = try await service.installExtension(mangaWorld)
         let script = try service.loadScript(for: installed)
         let runtime = try JSExtensionRuntime(installedExtension: installed, scriptSource: script)
 

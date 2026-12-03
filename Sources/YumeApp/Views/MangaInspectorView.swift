@@ -2,27 +2,15 @@ import AppKit
 import SwiftUI
 import YumeCore
 
-private struct ChapterDrawerRow<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-    @State private var isHovered: Bool = false
-
-    var body: some View {
-        content()
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isHovered ? Color.primary.opacity(0.045) : Color.clear)
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                isHovered = hovering
-            }
-    }
-}
-
 struct MangaInspectorView: View {
     @Bindable var store: YumeStore
     @State private var cachedManga: MangaSummary?
     @State private var cachedDetail: MangaDetail?
+    @State private var isSynopsisExpanded = false
+    @State private var chapterQuery = ""
+    @State private var newestFirst = true
+    @State private var selectedChapterIDs: Set<ChapterInfo.ID> = []
+    @State private var sourcesMessage: String?
 
     private var activeDetail: MangaDetail? {
         store.selectedDetail ?? (store.selectedManga == nil ? cachedDetail : nil)
@@ -39,8 +27,10 @@ struct MangaInspectorView: View {
                 VStack(spacing: 0) {
                     inspectorHeader(for: manga)
                     Divider()
-                    batchActionBar(for: manga)
-                    Divider()
+                    if activeDetail?.chapters.isEmpty == false {
+                        chapterControls
+                        Divider()
+                    }
                     chaptersList(for: manga)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -48,9 +38,9 @@ struct MangaInspectorView: View {
                 .animation(.easeOut(duration: 0.16), value: store.isLoadingDetail)
             } else {
                 ContentUnavailableView(
-                    "Seleziona un manga",
+                    L10n.text("Select a manga"),
                     systemImage: "sidebar.right",
-                    description: Text("Scegli una serie dal catalogo per vedere la trama e i capitoli disponibili.")
+                    description: Text(L10n.text("Choose a series from the catalog to see the synopsis and available chapters."))
                 )
             }
         }
@@ -62,6 +52,12 @@ struct MangaInspectorView: View {
         }
         .onChange(of: store.selectedManga) { _, newValue in
             if let newValue {
+                if newValue.id != cachedManga?.id {
+                    isSynopsisExpanded = false
+                    chapterQuery = ""
+                    selectedChapterIDs = []
+                    sourcesMessage = nil
+                }
                 cachedManga = newValue
                 cachedDetail = store.selectedDetail
             }
@@ -71,7 +67,12 @@ struct MangaInspectorView: View {
                 cachedDetail = detail
             }
         }
+        .onChange(of: chapterQuery) { _, _ in
+            selectedChapterIDs = []
+        }
     }
+
+    // MARK: - Header
 
     @ViewBuilder
     private func inspectorHeader(for manga: MangaSummary) -> some View {
@@ -109,7 +110,7 @@ struct MangaInspectorView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Chiudi dettagli")
+                        .help(L10n.text("Close details"))
                     }
 
                     if !displayAuthor.isEmpty {
@@ -120,8 +121,12 @@ struct MangaInspectorView: View {
                     }
 
                     HStack(spacing: 5) {
-                        pill(manga.sourceName, tint: .secondary)
-                        pill(manga.sourceLang, tint: .secondary)
+                        if let group = store.selectedGroup {
+                            sourcePicker(group, selected: manga)
+                        } else {
+                            pill(manga.sourceName, tint: .secondary)
+                            pill(manga.sourceLang, tint: .secondary)
+                        }
                         if status != .unknown {
                             pill(status.displayLabel, tint: status == .completed ? .green : .accentColor)
                         } else if store.isLoadingDetail && detail == nil {
@@ -149,32 +154,67 @@ struct MangaInspectorView: View {
                             .frame(width: 170, height: 10)
                     }
                 } else if !displayDesc.isEmpty {
-                    Text(displayDesc)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
+                    synopsis(displayDesc)
                 } else {
-                    Text("Nessuna trama disponibile.")
+                    Text(L10n.text("No synopsis available."))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .topLeading)
+
+            if let entry = store.library.entry(containing: manga.id), entry.id != manga.id {
+                mainSourceBanner(entry: entry, viewing: manga)
+            }
 
             HStack(spacing: 8) {
                 readPrimaryButton(for: manga)
+                downloadMenu(for: manga)
                 libraryActionControl(for: manga)
+            }
+
+            if let sourcesMessage {
+                Text(sourcesMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func synopsis(_ text: String) -> some View {
+        let body = Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+        return VStack(alignment: .leading, spacing: 3) {
+            if isSynopsisExpanded {
+                ViewThatFits(in: .vertical) {
+                    body.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { body }
+                }
+                .frame(maxHeight: 180)
+            } else {
+                body.lineLimit(3)
+            }
+
+            if text.count > 160 {
+                Button(isSynopsisExpanded ? L10n.text("Less") : L10n.text("More")) {
+                    isSynopsisExpanded.toggle()
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
+        }
+    }
+
     @ViewBuilder
     private func readPrimaryButton(for manga: MangaSummary) -> some View {
         let chapters = activeDetail?.chapters ?? []
         let recommended = store.recommendedChapterToRead(for: manga, chapters: chapters)
-        let title = (recommended?.isResume == true) ? "Continua lettura" : "Inizia a leggere"
+        let title = (recommended?.isResume == true) ? L10n.text("Continue reading") : L10n.text("Start reading")
 
         Button {
             if let target = recommended {
@@ -189,16 +229,43 @@ struct MangaInspectorView: View {
         }
         .buttonStyle(.borderedProminent)
         .disabled(chapters.isEmpty || (store.isLoadingDetail && activeDetail == nil))
-        .help(recommended.map { "Apri \($0.chapter.name)" } ?? "Nessun capitolo disponibile")
+        .help(recommended.map { L10n.text("Open \($0.chapter.name)") } ?? L10n.text("No chapters available"))
+    }
+
+    private func downloadMenu(for manga: MangaSummary) -> some View {
+        let chapters = activeDetail?.chapters ?? []
+        let unread = chapters.filter { !isRead($0, manga: manga) && !isDownloaded($0, manga: manga) }
+
+        return Menu {
+            Button(L10n.text("Latest 5")) {
+                store.enqueueChapters(Array(chapters.prefix(5)), for: manga)
+            }
+            Button(L10n.text("Unread chapters (\(unread.count))")) {
+                store.enqueueChapters(unread, for: manga)
+            }
+            .disabled(unread.isEmpty)
+            Button(L10n.text("Download all")) {
+                store.enqueueChapters(chapters, for: manga)
+            }
+        } label: {
+            Label(L10n.text("Download"), systemImage: "arrow.down.circle")
+                .labelStyle(.iconOnly)
+                .font(.system(size: 12, weight: .medium))
+                .padding(.vertical, 2)
+        }
+        .buttonStyle(.bordered)
+        .fixedSize()
+        .disabled(chapters.isEmpty)
+        .help(L10n.text("Download chapters"))
     }
 
     @ViewBuilder
     private func libraryActionControl(for manga: MangaSummary) -> some View {
-        if let entry = store.library.entry(for: manga.id) {
+        if let entry = store.library.entry(containing: manga.id) {
             Menu {
                 ForEach(LibraryCategory.allCases) { category in
                     Button {
-                        store.library.setCategory(category, for: manga.id)
+                        store.library.setCategory(category, for: entry.id)
                     } label: {
                         if entry.category == category {
                             Label(category.displayName, systemImage: "checkmark")
@@ -210,9 +277,19 @@ struct MangaInspectorView: View {
 
                 Divider()
 
-                Button("Rimuovi dalla libreria", role: .destructive) {
-                    store.library.remove(mangaId: manga.id)
-                    if store.selection == .library && store.selectedManga?.id == manga.id {
+                Button(L10n.text("Find on other sources")) {
+                    Task {
+                        let found = await store.findOtherSources(for: entry.id)
+                        sourcesMessage = found == 0
+                            ? L10n.text("Not found on other sources.")
+                            : L10n.text("Found on \(found) more sources.")
+                    }
+                }
+                .disabled(store.searchingSourcesForEntryId != nil)
+
+                Button(L10n.text("Remove from library"), role: .destructive) {
+                    store.library.remove(mangaId: entry.id)
+                    if case .library = store.selection {
                         store.clearSelection()
                     }
                 }
@@ -225,53 +302,123 @@ struct MangaInspectorView: View {
             .buttonStyle(.bordered)
             .tint(.accentColor)
             .fixedSize()
-            .help("Gestisci stato nella libreria")
+            .help(L10n.text("Manage library status"))
         } else {
             Button {
-                store.library.add(manga, category: .reading)
+                store.library.add(manga, category: .reading, linkedSources: store.selectedGroup?.members ?? [])
             } label: {
-                Label("Libreria", systemImage: "bookmark")
+                Label(L10n.text("Library"), systemImage: "bookmark")
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
                     .padding(.vertical, 2)
             }
             .buttonStyle(.bordered)
             .fixedSize()
-            .help("Aggiungi alla libreria")
+            .help(L10n.text("Add to library"))
         }
     }
 
-    private func batchActionBar(for manga: MangaSummary) -> some View {
-        let chapters = activeDetail?.chapters ?? []
-        return HStack(spacing: 8) {
-            Picker("Formato", selection: Binding(
-                get: { store.downloadManager.exportFormat },
-                set: { store.downloadManager.exportFormat = $0 }
-            )) {
-                ForEach(ExportFormat.allCases) { fmt in
-                    Text(fmt.displayName).tag(fmt)
+    /// The label names only the current source; chapter counts live in the menu, where there's room.
+    private func sourcePicker(_ group: MangaGroup, selected manga: MangaSummary) -> some View {
+        Menu {
+            ForEach(group.members) { member in
+                Button {
+                    store.switchSource(to: member)
+                } label: {
+                    if member.id == manga.id {
+                        Label(sourceLabel(member, withChapters: true), systemImage: "checkmark")
+                    } else {
+                        Text(sourceLabel(member, withChapters: true))
+                    }
                 }
             }
-            .labelsHidden()
-            .frame(width: 96)
-
-            Spacer()
-
-            Button("Ultimi 5") {
-                store.enqueueChapters(Array(chapters.prefix(5)), for: manga)
-            }
-            .buttonStyle(.bordered)
-            .disabled(chapters.isEmpty)
-
-            Button("Scarica tutti") {
-                store.enqueueChapters(chapters, for: manga)
-            }
-            .buttonStyle(.bordered)
-            .disabled(chapters.isEmpty)
+        } label: {
+            Text(sourceLabel(manga, withChapters: false))
         }
+        .controlSize(.small)
+        .fixedSize()
+        .help(L10n.text("Available from \(group.members.count) sources"))
+    }
+
+    private func sourceLabel(_ manga: MangaSummary, withChapters: Bool) -> String {
+        let label = "\(manga.sourceName) · \(manga.sourceLang.uppercased())"
+        guard withChapters, let count = store.chapterCount(for: manga.id) else { return label }
+        return "\(label) — \(L10n.text("\(count) chapters"))"
+    }
+
+    /// Shown while viewing a linked source of a library series: reading here doesn't move the library's progress.
+    private func mainSourceBanner(entry: LibraryEntry, viewing manga: MangaSummary) -> some View {
+        let isMigrating = store.migratingEntryId == entry.id
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.text("Your library follows this series on \(sourceLabel(entry.manga, withChapters: false))."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    Task {
+                        do {
+                            try await store.migrateLibraryEntry(entry.id, to: manga)
+                            sourcesMessage = nil
+                        } catch {
+                            sourcesMessage = error.localizedDescription
+                        }
+                    }
+                } label: {
+                    if isMigrating {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text(L10n.text("Use \(manga.sourceName) instead"))
+                    }
+                }
+                .controlSize(.small)
+                .disabled(isMigrating || activeDetail?.chapters.isEmpty == true)
+                .help(L10n.text("Read progress moves to matching chapter numbers."))
+
+                Button(L10n.text("Back to \(entry.manga.sourceName)")) {
+                    store.switchSource(to: entry.manga)
+                }
+                .buttonStyle(.link)
+                .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    // MARK: - Chapters
+
+    private var chapterControls: some View {
+        HStack(spacing: 8) {
+            TextField(L10n.text("Filter chapters"), text: $chapterQuery)
+                .textFieldStyle(.roundedBorder)
+
+            Button {
+                newestFirst.toggle()
+            } label: {
+                Label(
+                    newestFirst ? L10n.text("Newest first") : L10n.text("Oldest first"),
+                    systemImage: newestFirst ? "arrow.down" : "arrow.up"
+                )
+                .labelStyle(.iconOnly)
+                .frame(width: 16)
+            }
+            .help(newestFirst ? L10n.text("Newest first") : L10n.text("Oldest first"))
+        }
+        .controlSize(.small)
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .padding(.vertical, 8)
+    }
+
+    private func displayedChapters(_ chapters: [ChapterInfo]) -> [ChapterInfo] {
+        let query = chapterQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = query.isEmpty ? chapters : chapters.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+                || ($0.scanlator?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+        return newestFirst ? filtered : filtered.reversed()
     }
 
     @ViewBuilder
@@ -306,12 +453,12 @@ struct MangaInspectorView: View {
             .scrollDisabled(true)
         } else if let err = store.detailError, activeDetail == nil {
             ContentUnavailableView {
-                Label("Impossibile caricare i dettagli", systemImage: "exclamationmark.triangle")
+                Label(L10n.text("Unable to load details"), systemImage: "exclamationmark.triangle")
             } description: {
                 Text(err)
             } actions: {
-                Button("Riprova") {
-                    store.selectManga(manga)
+                Button(L10n.text("Retry")) {
+                    store.switchSource(to: manga)
                 }
                 .buttonStyle(.bordered)
             }
@@ -319,12 +466,12 @@ struct MangaInspectorView: View {
         } else if let chapters = activeDetail?.chapters {
             if chapters.isEmpty {
                 ContentUnavailableView {
-                    Label("Nessun capitolo disponibile", systemImage: "doc.text.magnifyingglass")
+                    Label(L10n.text("No chapters available"), systemImage: "doc.text.magnifyingglass")
                 } description: {
-                    Text("Su \(manga.sourceName) non ci sono capitoli in \(manga.sourceLang) per questa serie.")
+                    Text(L10n.text("\(manga.sourceName) has no chapters in \(manga.sourceLang) for this series."))
                 } actions: {
                     HStack(spacing: 8) {
-                        Button("Cerca su altre fonti") {
+                        Button(L10n.text("Search other sources")) {
                             Task {
                                 await store.searchAcrossOtherSources(
                                     title: manga.name,
@@ -335,7 +482,7 @@ struct MangaInspectorView: View {
                         .buttonStyle(.borderedProminent)
 
                         if store.installedExtensions.count <= 1 {
-                            Button("Apri Estensioni") {
+                            Button(L10n.text("Open Extensions")) {
                                 store.selection = .extensions
                             }
                             .buttonStyle(.bordered)
@@ -344,18 +491,27 @@ struct MangaInspectorView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(chapters) { chapter in
-                            ChapterDrawerRow {
-                                chapterRow(chapter: chapter, manga: manga, allChapters: chapters)
-                            }
-
-                            if chapter.id != chapters.last?.id {
-                                Divider()
-                                    .padding(.leading, 14)
-                            }
-                        }
+                let displayed = displayedChapters(chapters)
+                List(displayed, selection: $selectedChapterIDs) { chapter in
+                    chapterRow(chapter: chapter, manga: manga)
+                }
+                .listStyle(.plain)
+                .overlay {
+                    if displayed.isEmpty {
+                        ContentUnavailableView.search(text: chapterQuery)
+                    }
+                }
+                .contextMenu(forSelectionType: ChapterInfo.ID.self) { ids in
+                    chapterMenu(for: chapters.filter { ids.contains($0.id) }, manga: manga, allChapters: chapters)
+                } primaryAction: { ids in
+                    if let chapter = chapters.first(where: { ids.contains($0.id) }) {
+                        store.openChapterInReader(chapter, manga: manga, allChapters: chapters)
+                    }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    let selected = chapters.filter { selectedChapterIDs.contains($0.id) }
+                    if !selected.isEmpty {
+                        selectionBar(selected, manga: manga)
                     }
                 }
             }
@@ -365,91 +521,112 @@ struct MangaInspectorView: View {
     }
 
     @ViewBuilder
-    private func chapterRow(
-        chapter: ChapterInfo,
-        manga: MangaSummary,
-        allChapters: [ChapterInfo]
-    ) -> some View {
-        let chapterId = "\(manga.sourceKey)::\(chapter.url)"
-        let progress = store.readingProgress.progress(for: chapterId)
+    private func chapterMenu(for selected: [ChapterInfo], manga: MangaSummary, allChapters: [ChapterInfo]) -> some View {
+        if let chapter = selected.first, selected.count == 1 {
+            Button(L10n.text("Read chapter")) {
+                store.openChapterInReader(chapter, manga: manga, allChapters: allChapters)
+            }
+            if let record = store.downloadManager.recordForChapter(sourceKey: manga.sourceKey, chapterUrl: chapter.url) {
+                Button(L10n.text("Show in Finder")) {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: record.outputPath)])
+                }
+            }
+            Divider()
+        }
+        if !selected.isEmpty {
+            downloadAndMarkButtons(selected, manga: manga)
+        }
+    }
+
+    @ViewBuilder
+    private func downloadAndMarkButtons(_ selected: [ChapterInfo], manga: MangaSummary) -> some View {
+        let missing = selected.filter { !isDownloaded($0, manga: manga) }
+        Button(L10n.text("Download \(missing.count) chapters")) {
+            store.enqueueChapters(missing, for: manga)
+        }
+        .disabled(missing.isEmpty)
+        Button(L10n.text("Mark as read")) {
+            store.markChapters(selected, read: true, for: manga)
+        }
+        Button(L10n.text("Mark as unread")) {
+            store.markChapters(selected, read: false, for: manga)
+        }
+    }
+
+    private func selectionBar(_ selected: [ChapterInfo], manga: MangaSummary) -> some View {
+        HStack(spacing: 8) {
+            Text(L10n.text("\(selected.count) selected"))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+
+            Spacer()
+
+            Menu {
+                downloadAndMarkButtons(selected, manga: manga)
+                Divider()
+                Button(L10n.text("Deselect all")) {
+                    selectedChapterIDs = []
+                }
+            } label: {
+                Text(L10n.text("Actions"))
+            }
+            .fixedSize()
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private func chapterRow(chapter: ChapterInfo, manga: MangaSummary) -> some View {
+        let progress = store.readingProgress.progress(for: chapterId(chapter, manga: manga))
         let isCompleted = progress?.isCompleted ?? false
         let localRecord = store.downloadManager.recordForChapter(sourceKey: manga.sourceKey, chapterUrl: chapter.url)
 
-        HStack(spacing: 10) {
-            Button {
-                store.openChapterInReader(chapter, manga: manga, allChapters: allChapters)
-            } label: {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2.5) {
-                        Text(chapter.name)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(isCompleted ? .secondary : .primary)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(chapter.name)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(isCompleted ? .secondary : .primary)
+                    .lineLimit(1)
+
+                HStack(spacing: 6) {
+                    if let scan = chapter.scanlator {
+                        Text(scan)
                             .lineLimit(1)
-
-                        HStack(spacing: 6) {
-                            if let scan = chapter.scanlator {
-                                Text(scan)
-                                    .lineLimit(1)
-                            }
-                            if let date = chapter.formattedDate {
-                                if chapter.scanlator != nil {
-                                    Text("·")
-                                }
-                                Text(date)
-                            }
-                            if isCompleted {
-                                if chapter.scanlator != nil || chapter.formattedDate != nil {
-                                    Text("·")
-                                }
-                                Text("Letto")
-                                    .foregroundStyle(.secondary)
-                            } else if let progress, progress.lastPageIndex > 0, progress.totalPages > 0 {
-                                if chapter.scanlator != nil || chapter.formattedDate != nil {
-                                    Text("·")
-                                }
-                                Text("Pag. \(progress.lastPageIndex + 1)/\(progress.totalPages)")
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.accentColor)
-                            }
-                        }
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
                     }
-
-                    Spacer(minLength: 4)
+                    if let date = chapter.formattedDate {
+                        if chapter.scanlator != nil {
+                            Text("·")
+                        }
+                        Text(date)
+                    }
+                    if isCompleted {
+                        if chapter.scanlator != nil || chapter.formattedDate != nil {
+                            Text("·")
+                        }
+                        Text(L10n.text("Read"))
+                            .foregroundStyle(.secondary)
+                    } else if let progress, progress.lastPageIndex > 0, progress.totalPages > 0 {
+                        if chapter.scanlator != nil || chapter.formattedDate != nil {
+                            Text("·")
+                        }
+                        Text(L10n.text("Page \(progress.lastPageIndex + 1)/\(progress.totalPages)"))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.accentColor)
+                    }
                 }
-                .contentShape(Rectangle())
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            .help("Leggi \(chapter.name)")
 
-            Button {
-                store.openChapterInReader(chapter, manga: manga, allChapters: allChapters)
-            } label: {
-                Image(systemName: "book")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("Leggi capitolo")
+            Spacer(minLength: 4)
 
             chapterActionView(chapter: chapter, manga: manga, record: localRecord)
         }
-        .contextMenu {
-            Button("Leggi capitolo") {
-                store.openChapterInReader(chapter, manga: manga, allChapters: allChapters)
-            }
-
-            if let localRecord {
-                Button("Mostra nel Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: localRecord.outputPath)])
-                }
-            } else {
-                Button("Scarica capitolo") {
-                    store.enqueueChapters([chapter], for: manga)
-                }
-            }
-        }
+        .padding(.vertical, 2)
+        .help(L10n.text("Double-click to read \(chapter.name)"))
     }
 
     @ViewBuilder
@@ -469,13 +646,13 @@ struct MangaInspectorView: View {
                     CircularProgressRing(progress: task.progress)
                 }
                 .buttonStyle(.plain)
-                .help("Metti in pausa (\(task.pagesDone)/\(task.totalPages) pagine)")
+                .help(L10n.text("Pause (\(task.pagesDone)/\(task.totalPages) pages)"))
 
             case .queued:
                 Button {
                     store.downloadManager.pause(taskId: task.id)
                 } label: {
-                    Text("In coda")
+                    Text(L10n.text("Queued"))
                         .font(.caption2.weight(.medium))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -490,13 +667,13 @@ struct MangaInspectorView: View {
                     CircularProgressRing(progress: task.progress, isPaused: true)
                 }
                 .buttonStyle(.plain)
-                .help("Riprendi download")
+                .help(L10n.text("Resume download"))
 
             case .failed(let msg):
                 Button {
                     store.enqueueChapters([chapter], for: manga)
                 } label: {
-                    Label("Riprova", systemImage: "arrow.clockwise")
+                    Label(L10n.text("Retry"), systemImage: "arrow.clockwise")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.red)
                 }
@@ -518,7 +695,7 @@ struct MangaInspectorView: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .help("Scarica capitolo")
+            .help(L10n.text("Download chapter"))
         }
     }
 
@@ -536,7 +713,22 @@ struct MangaInspectorView: View {
                 .background(Color.green.opacity(0.12), in: Capsule())
         }
         .buttonStyle(.plain)
-        .help("Mostra nel Finder")
+        .help(L10n.text("Show in Finder"))
+    }
+
+    // MARK: - Helpers
+
+    private func chapterId(_ chapter: ChapterInfo, manga: MangaSummary) -> String {
+        "\(manga.sourceKey)::\(chapter.url)"
+    }
+
+    private func isRead(_ chapter: ChapterInfo, manga: MangaSummary) -> Bool {
+        store.readingProgress.progress(for: chapterId(chapter, manga: manga))?.isCompleted == true
+    }
+
+    private func isDownloaded(_ chapter: ChapterInfo, manga: MangaSummary) -> Bool {
+        store.downloadManager.recordForChapter(sourceKey: manga.sourceKey, chapterUrl: chapter.url) != nil
+            || store.downloadManager.taskForChapter(sourceKey: manga.sourceKey, chapterUrl: chapter.url) != nil
     }
 
     private func pill(_ text: String, tint: Color) -> some View {

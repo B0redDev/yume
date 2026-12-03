@@ -39,6 +39,10 @@ public final class DownloadManager {
 
     private static let defaultUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+    private static let defaultExportFormat: ExportFormat = .cbz
+    private static let defaultDestinationURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Manga", isDirectory: true)
+    private static let defaultConcurrency = 2
 
     public init(baseDirectory: URL? = nil, session: URLSession? = nil) {
         let dir: URL
@@ -56,17 +60,17 @@ public final class DownloadManager {
            let fmt = ExportFormat(rawValue: rawFmt) {
             self.exportFormat = fmt
         } else {
-            self.exportFormat = .cbz
+            self.exportFormat = Self.defaultExportFormat
         }
 
         if let savedPath = UserDefaults.standard.string(forKey: "yume.destinationPath"), !savedPath.isEmpty {
             self.destinationURL = URL(fileURLWithPath: savedPath, isDirectory: true)
         } else {
-            self.destinationURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Manga", isDirectory: true)
+            self.destinationURL = Self.defaultDestinationURL
         }
 
         let savedConcurrency = UserDefaults.standard.integer(forKey: "yume.maxConcurrent")
-        self.maxConcurrentDownloads = (1...4).contains(savedConcurrency) ? savedConcurrency : 2
+        self.maxConcurrentDownloads = (1...4).contains(savedConcurrency) ? savedConcurrency : Self.defaultConcurrency
 
         if let session {
             self.session = session
@@ -80,6 +84,14 @@ public final class DownloadManager {
         }
 
         loadLocalRecords()
+    }
+
+    public func resetPreferences() {
+        exportFormat = Self.defaultExportFormat
+        destinationURL = Self.defaultDestinationURL
+        if maxConcurrentDownloads != Self.defaultConcurrency {
+            maxConcurrentDownloads = Self.defaultConcurrency
+        }
     }
 
     // MARK: - Derived Counters
@@ -107,10 +119,10 @@ public final class DownloadManager {
 
     public var formattedAggregateSpeed: String {
         let bps = aggregateBytesPerSecond
-        guard bps > 0 else { return "Pronta" }
+        guard bps > 0 else { return L10n.text("Ready") }
         let mb = bps / (1024.0 * 1024.0)
-        if mb >= 1.0 { return String(format: "%.1f MB/s", mb) }
-        return String(format: "%.0f KB/s", bps / 1024.0)
+        if mb >= 1.0 { return String(format: "%.1f MB/s", locale: Locale.current, mb) }
+        return String(format: "%.0f KB/s", locale: Locale.current, bps / 1024.0)
     }
 
     public var overallActiveProgress: Double {
@@ -260,9 +272,9 @@ public final class DownloadManager {
         tasks.removeAll { $0.state.isTerminalCompleted }
     }
 
-    public func removeLocalRecord(id: String, deleteFromDisk: Bool = false) {
-        if deleteFromDisk, let rec = localRecords.first(where: { $0.id == id }) {
-            try? FileManager.default.removeItem(atPath: rec.outputPath)
+    public func removeLocalRecord(id: String, trashFile: Bool = false) {
+        if trashFile, let rec = localRecords.first(where: { $0.id == id }) {
+            try? FileManager.default.trashItem(at: URL(fileURLWithPath: rec.outputPath), resultingItemURL: nil)
         }
         localRecords.removeAll { $0.id == id }
         saveLocalRecords()
@@ -308,7 +320,7 @@ public final class DownloadManager {
             let pages = try await runtime.getPageList(url: task.chapterUrl)
             guard !pages.isEmpty else {
                 updateTask(taskId) {
-                    $0.state = .failed("Nessuna pagina trovata")
+                    $0.state = .failed(L10n.text("No pages found."))
                     $0.bytesPerSecond = 0
                 }
                 return
@@ -415,7 +427,8 @@ public final class DownloadManager {
                 format: task.format,
                 outputPath: outputURL.path,
                 fileSizeBytes: finalSize,
-                pageCount: sortedPayloads.count
+                pageCount: sortedPayloads.count,
+                coverUrl: task.coverUrl
             )
 
             localRecords.removeAll { $0.id == record.id }
@@ -461,7 +474,7 @@ public final class DownloadManager {
         let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
         let cleaned = raw.components(separatedBy: invalid).joined(separator: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? "Senza titolo" : cleaned
+        return cleaned.isEmpty ? "Untitled" : cleaned
     }
 
     private func fileSizeBytes(at url: URL) -> Int64 {

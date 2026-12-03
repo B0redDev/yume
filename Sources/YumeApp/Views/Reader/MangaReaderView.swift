@@ -61,6 +61,9 @@ struct MangaReaderView: View {
             viewModel.start()
             installKeyboardMonitor()
         }
+        .onChange(of: store.readingProgress.preferences) { previous, current in
+            viewModel.preferencesDidChange(from: previous, to: current)
+        }
         .onDisappear {
             removeKeyboardMonitor()
             viewModel.shutdown()
@@ -94,7 +97,7 @@ struct MangaReaderView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 11.5, weight: .semibold))
-                    Text("Indietro")
+                    Text(L10n.text("Back"))
                         .font(.system(size: 12.5, weight: .medium))
                 }
                 .padding(.horizontal, 8)
@@ -103,7 +106,7 @@ struct MangaReaderView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.white.opacity(0.92))
-            .help("Torna alla libreria (Esc)")
+            .help(L10n.text("Back to Library (Esc)"))
 
             hudDivider
 
@@ -119,7 +122,7 @@ struct MangaReaderView: View {
                     Text("·")
                         .foregroundStyle(.white.opacity(0.4))
 
-                    Text(viewModel.currentChapter?.chapterName ?? "Capitolo")
+                    Text(viewModel.currentChapter?.chapterName ?? L10n.text("Chapter"))
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -139,7 +142,7 @@ struct MangaReaderView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Scegli capitolo")
+            .help(L10n.text("Choose chapter"))
             .popover(
                 isPresented: Binding(
                     get: { viewModel.activePopover == .chapters },
@@ -166,7 +169,7 @@ struct MangaReaderView: View {
                         .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("Ripristina zoom (⌘0)")
+                .help(L10n.text("Reset zoom (⌘0)"))
             }
 
             hudDivider
@@ -185,7 +188,7 @@ struct MangaReaderView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.white.opacity(0.92))
-            .help("Impostazioni di lettura")
+            .help(L10n.text("Reading settings"))
             .popover(
                 isPresented: Binding(
                     get: { viewModel.activePopover == .settings },
@@ -208,7 +211,7 @@ struct MangaReaderView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.white.opacity(0.85))
-            .help("Nascondi comandi (H)")
+            .help(L10n.text("Hide controls (H)"))
 
             Button {
                 toggleFullScreen()
@@ -222,7 +225,7 @@ struct MangaReaderView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.white.opacity(0.85))
-            .help(isWindowFullScreen ? "Esci da schermo intero (F)" : "Schermo intero (F)")
+            .help(isWindowFullScreen ? L10n.text("Exit full screen (F)") : L10n.text("Enter full screen (F)"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -233,24 +236,9 @@ struct MangaReaderView: View {
     }
 
     private var bottomFloatingPill: some View {
-        HStack(spacing: 12) {
-            Button {
-                viewModel.goToPreviousChapter()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text("Precedente")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(viewModel.hasPreviousChapter ? .white.opacity(0.92) : .white.opacity(0.32))
-            .disabled(!viewModel.hasPreviousChapter)
-            .help("Capitolo precedente ([)")
+        let isRightToLeft = viewModel.layoutMode != .webtoon && viewModel.direction == .rtl
+        return HStack(spacing: 12) {
+            chapterButton(next: isRightToLeft, onLeadingEdge: true)
 
             if viewModel.layoutMode != .webtoon {
                 Button {
@@ -268,7 +256,7 @@ struct MangaReaderView: View {
                         .foregroundStyle(Color(red: 0.45, green: 0.74, blue: 1.0))
                 }
                 .buttonStyle(.plain)
-                .help("Cambia direzione di lettura")
+                .help(L10n.text("Change reading direction"))
             }
 
             ReaderScrubberView(viewModel: viewModel)
@@ -294,25 +282,9 @@ struct MangaReaderView: View {
             .buttonStyle(.plain)
             .foregroundStyle(viewModel.isCurrentPageBookmarked ? .orange : .white.opacity(0.85))
             .disabled(viewModel.pages.isEmpty)
-            .help(viewModel.isCurrentPageBookmarked ? "Rimuovi segnalibro (B)" : "Aggiungi segnalibro (B)")
+            .help(viewModel.isCurrentPageBookmarked ? L10n.text("Remove bookmark (B)") : L10n.text("Add bookmark (B)"))
 
-            Button {
-                viewModel.goToNextChapter()
-            } label: {
-                HStack(spacing: 4) {
-                    Text("Successivo")
-                        .font(.system(size: 12, weight: .medium))
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(viewModel.hasNextChapter ? .white.opacity(0.92) : .white.opacity(0.32))
-            .disabled(!viewModel.hasNextChapter)
-            .help("Capitolo successivo (])")
+            chapterButton(next: !isRightToLeft, onLeadingEdge: false)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
@@ -323,12 +295,46 @@ struct MangaReaderView: View {
         }
     }
 
+    /// In right-to-left reading the next chapter sits on the left, like the next page.
+    private func chapterButton(next: Bool, onLeadingEdge: Bool) -> some View {
+        let isEnabled = next ? viewModel.hasNextChapter : viewModel.hasPreviousChapter
+        let chevron = Image(systemName: onLeadingEdge ? "chevron.left" : "chevron.right")
+            .font(.system(size: 11, weight: .semibold))
+        let title = Text(next ? L10n.text("Next") : L10n.text("Previous"))
+            .font(.system(size: 12, weight: .medium))
+
+        return Button {
+            if next {
+                viewModel.goToNextChapter()
+            } else {
+                viewModel.goToPreviousChapter()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if onLeadingEdge {
+                    chevron
+                    title
+                } else {
+                    title
+                    chevron
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isEnabled ? .white.opacity(0.92) : .white.opacity(0.32))
+        .disabled(!isEnabled)
+        .help(next ? L10n.text("Next chapter (])") : L10n.text("Previous chapter ([)"))
+    }
+
     // MARK: - Popovers
 
     private var chaptersPopoverContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Capitoli")
+                Text(L10n.text("Chapters"))
                     .font(.system(size: 13.5, weight: .semibold))
                 Spacer()
                 Text("\(viewModel.session.chapters.count)")
@@ -375,15 +381,15 @@ struct MangaReaderView: View {
 
                     HStack(spacing: 6) {
                         if entry.isDownloaded {
-                            Label("Scaricato", systemImage: "arrow.down.circle.fill")
+                            Label(L10n.text("Available offline"), systemImage: "arrow.down.circle.fill")
                                 .foregroundStyle(.green)
                         }
                         if let saved {
                             if saved.isCompleted {
-                                Text("Letto")
+                                Text(L10n.text("Read"))
                                     .foregroundStyle(.secondary)
                             } else if saved.totalPages > 0 {
-                                Text("Pagina \(saved.lastPageIndex + 1) di \(saved.totalPages)")
+                                Text(L10n.text("Page \(saved.lastPageIndex + 1) of \(saved.totalPages)"))
                                     .foregroundStyle(.secondary)
                             }
                         } else if let date = entry.dateLabel {
@@ -415,11 +421,11 @@ struct MangaReaderView: View {
 
     private var settingsPopoverContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Impostazioni di lettura")
+            Text(L10n.text("Reading settings"))
                 .font(.system(size: 13.5, weight: .semibold))
 
-            settingRow("Visualizzazione") {
-                Picker("Visualizzazione", selection: $viewModel.layoutMode) {
+            settingRow(L10n.text("Layout")) {
+                Picker(L10n.text("Layout"), selection: $viewModel.layoutMode) {
                     ForEach(ReaderLayoutMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }
@@ -429,18 +435,18 @@ struct MangaReaderView: View {
             }
 
             if viewModel.layoutMode != .webtoon {
-                settingRow("Direzione") {
-                    Picker("Direzione", selection: $viewModel.direction) {
-                        Text("Destra → Sinistra").tag(ReadingDirection.rtl)
-                        Text("Sinistra → Destra").tag(ReadingDirection.ltr)
+                settingRow(L10n.text("Direction")) {
+                    Picker(L10n.text("Direction"), selection: $viewModel.direction) {
+                        Text(L10n.text("Right → Left")).tag(ReadingDirection.rtl)
+                        Text(L10n.text("Left → Right")).tag(ReadingDirection.ltr)
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
                 }
             }
 
-            settingRow("Adattamento") {
-                Picker("Adattamento", selection: $viewModel.fitMode) {
+            settingRow(L10n.text("Fit")) {
+                Picker(L10n.text("Fit"), selection: $viewModel.fitMode) {
                     ForEach(ReaderFitMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }
@@ -450,14 +456,14 @@ struct MangaReaderView: View {
             }
 
             if viewModel.layoutMode == .spread {
-                Toggle("Prima pagina singola", isOn: $viewModel.singleFirstPageInSpread)
+                Toggle(L10n.text("Show first page alone"), isOn: $viewModel.singleFirstPageInSpread)
                     .font(.system(size: 12.5))
             }
 
             Divider()
 
-            settingRow("Sfondo") {
-                Picker("Sfondo", selection: $viewModel.backdrop) {
+            settingRow(L10n.text("Backdrop")) {
+                Picker(L10n.text("Backdrop"), selection: $viewModel.backdrop) {
                     ForEach(ReaderBackdrop.allCases) { item in
                         Text(item.displayName).tag(item)
                     }
@@ -466,8 +472,8 @@ struct MangaReaderView: View {
                 .pickerStyle(.segmented)
             }
 
-            settingRow("Tonalità pagina") {
-                Picker("Tonalità pagina", selection: $viewModel.paperTone) {
+            settingRow(L10n.text("Page tone")) {
+                Picker(L10n.text("Page tone"), selection: $viewModel.paperTone) {
                     ForEach(ReaderPaperTone.allCases) { tone in
                         Text(tone.displayName).tag(tone)
                     }
@@ -478,7 +484,7 @@ struct MangaReaderView: View {
 
             Divider()
 
-            Text("Frecce per sfogliare · Spazio per avanzare · H per i comandi · Esc per uscire")
+            Text(L10n.text("Arrow keys to turn pages · Space to advance · H for controls · Esc to exit"))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -504,7 +510,7 @@ struct MangaReaderView: View {
                 .controlSize(.large)
                 .tint(.white)
 
-            Text("Caricamento del capitolo…")
+            Text(L10n.text("Loading chapter…"))
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.84))
         }
@@ -519,7 +525,7 @@ struct MangaReaderView: View {
                 .font(.system(size: 30))
                 .foregroundStyle(.orange)
 
-            Text("Impossibile aprire il capitolo")
+            Text(L10n.text("Couldn't open chapter"))
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
 
@@ -530,12 +536,12 @@ struct MangaReaderView: View {
                 .lineLimit(4)
 
             HStack(spacing: 10) {
-                Button("Riprova") {
+                Button(L10n.text("Try again")) {
                     viewModel.reloadCurrentChapter()
                 }
                 .buttonStyle(.borderedProminent)
 
-                Button("Torna alla libreria") {
+                Button(L10n.text("Back to Library")) {
                     store.closeReader()
                 }
                 .buttonStyle(.bordered)
@@ -562,7 +568,7 @@ struct MangaReaderView: View {
                 }
 
             VStack(spacing: 14) {
-                Text("Fine del capitolo")
+                Text(L10n.text("End of chapter"))
                     .font(.caption.weight(.semibold))
                     .textCase(.uppercase)
                     .foregroundStyle(.white.opacity(0.6))
@@ -578,32 +584,32 @@ struct MangaReaderView: View {
                         Button {
                             viewModel.goToNextChapter()
                         } label: {
-                            Label("Capitolo successivo", systemImage: "arrow.right")
+                            Label(L10n.text("Next chapter"), systemImage: "arrow.right")
                                 .font(.system(size: 13, weight: .semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                         }
                         .buttonStyle(.borderedProminent)
 
-                        Button("Torna alla libreria") {
+                        Button(L10n.text("Back to Library")) {
                             store.closeReader()
                         }
                         .buttonStyle(.bordered)
                         .tint(.white.opacity(0.25))
                     }
                 } else {
-                    Text("Hai completato l'ultimo capitolo disponibile.")
+                    Text(L10n.text("You've finished the last available chapter."))
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.84))
                         .multilineTextAlignment(.center)
 
-                    Button("Torna alla libreria") {
+                    Button(L10n.text("Back to Library")) {
                         store.closeReader()
                     }
                     .buttonStyle(.borderedProminent)
                 }
 
-                Button("Rimani su questa pagina") {
+                Button(L10n.text("Stay on this page")) {
                     viewModel.dismissEndOfChapterOverlay()
                 }
                 .buttonStyle(.plain)
@@ -707,9 +713,8 @@ struct MangaReaderView: View {
     }
 
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
-        if NSApp.keyWindow?.firstResponder is NSTextView {
-            return false
-        }
+        guard let hostWindow, event.window === hostWindow,
+              !(hostWindow.firstResponder is NSTextView) else { return false }
 
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
 

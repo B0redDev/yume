@@ -1,21 +1,27 @@
 # Yume
 
-Applicazione macOS 100% nativa in SwiftUI per sfogliare fonti manga ed eseguire il download dei capitoli in **CBZ**, **PDF** o **Cartella**.
+Yume is a native macOS app for browsing manga sources, reading chapters, and saving downloads as CBZ, PDF, or image folders. It requires macOS 14 or newer.
 
-## Caratteristiche principali
-- **Runtime nativo in-process:** esegue le estensioni JavaScript compatibili Mangayomi (`sourceCodeLanguage == 1`, repository `wotaku.wiki/ext/mangayomi`) direttamente tramite Apple `JavaScriptCore` + `SwiftSoup` + `URLSession`, senza JVM né server esterni.
-- **Fonti preconfigurate & browser integrato:** include repository predefiniti (`m2k3a`, `Swakshan`, `tympanicblock61`), estensioni integrate aggiornate per `MangaWorld (IT)` e `MangaDex (IT/EN)`, ricerca cross-fonte e sheet `WKWebView` per la sincronizzazione dei cookie sui siti protetti.
-- **Download concorrente:** coda multi-thread con export nativo `.cbz` (con `ComicInfo.xml`), `.pdf` (`PDFKit`) e cartelle immagini in `~/Manga`.
+## Features
 
-## Sviluppo e Build
+- Browse and search manga from [Yume Library](https://github.com/B0redDev/yume-sources) and other Mangayomi-compatible catalogs. JavaScript extensions run locally and update independently of the app.
+- See each series once under **All sources**, even when several sources or languages offer it, and pick the source to read from. A title in your library can move to another source and keep its reading progress.
+- Organize titles in your library, resume reading, and read downloaded chapters offline.
+- Download chapters concurrently and export CBZ files with ComicInfo metadata, PDFs, or image folders.
+- Open **Yume → Settings** (`⌘,`) to preview reader defaults and choose the download folder, format, and concurrency.
+- Use Yume in English or Italian. It follows the macOS app language and falls back to English. To change it, go to **System Settings → General → Language & Region → Applications**, then reopen Yume.
+
+## Build from source
 
 ```bash
-# Esegui i test (inclusi i smoke test live su MangaDex, Mangapill e MangaWorld)
+# Run the tests, including live source smoke tests
 swift test
 
-# Compila il bundle release build/Yume.app
+# Build the release app at build/Yume.app
 ./scripts/build-app.sh
 
-# Avvia l'app
+# Launch Yume
 open build/Yume.app
 ```
+
+`./scripts/package-dmg.sh` creates a local installer at `build/Yume.dmg`. The build script signs locally with an ad-hoc signature; for public distribution outside the App Store, sign with Developer ID and notarize the installer with Apple.

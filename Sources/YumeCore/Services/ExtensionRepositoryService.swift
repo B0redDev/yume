@@ -9,13 +9,13 @@ public enum RepositoryError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidURL(let url):
-            return "URL repository non valido: \(url)"
+            return L10n.text("Invalid catalog URL: \(url)")
         case .missingScriptURL(let name):
-            return "URL script mancante per l'estensione \(name)."
+            return L10n.text("The catalog has no script URL for \(name).")
         case .httpStatus(let code, let url):
-            return "Risposta HTTP \(code) da \(url)."
+            return L10n.text("HTTP \(code) from \(url).")
         case .invalidIndexFormat:
-            return "Il file index.json non contiene un elenco JSON valido."
+            return L10n.text("The index.json file does not contain a valid JSON list.")
         }
     }
 }
@@ -27,6 +27,10 @@ public final class ExtensionRepositoryService: @unchecked Sendable {
     private let repositoriesFile: URL
     private let installedFile: URL
     private let session: URLSession
+
+    private struct RepositorySettings: Codable {
+        let repositories: [ExtensionRepository]
+    }
     private let fileManager = FileManager.default
 
     public init(baseDirectory: URL? = nil, session: URLSession? = nil) {
@@ -57,16 +61,24 @@ public final class ExtensionRepositoryService: @unchecked Sendable {
     // MARK: - Persistence
 
     public func loadRepositories() -> [ExtensionRepository] {
-        guard let data = try? Data(contentsOf: repositoriesFile),
-              let decoded = try? JSONDecoder().decode([ExtensionRepository].self, from: data),
-              !decoded.isEmpty else {
+        guard let data = try? Data(contentsOf: repositoriesFile) else {
             return ExtensionRepository.defaultRepositories
         }
-        return decoded
+        let decoder = JSONDecoder()
+        if let settings = try? decoder.decode(RepositorySettings.self, from: data) {
+            return settings.repositories
+        }
+        guard var legacy = try? decoder.decode([ExtensionRepository].self, from: data), !legacy.isEmpty else {
+            return ExtensionRepository.defaultRepositories
+        }
+        if !legacy.contains(where: { $0.url == ExtensionRepository.yumeLibrary.url }) {
+            legacy.insert(.yumeLibrary, at: 0)
+        }
+        return legacy
     }
 
     public func saveRepositories(_ repos: [ExtensionRepository]) {
-        guard let data = try? JSONEncoder().encode(repos) else { return }
+        guard let data = try? JSONEncoder().encode(RepositorySettings(repositories: repos)) else { return }
         try? data.write(to: repositoriesFile, options: .atomic)
     }
 
@@ -136,40 +148,26 @@ public final class ExtensionRepositoryService: @unchecked Sendable {
     }
 
     public func installExtension(_ manifest: RemoteExtensionManifest) async throws -> InstalledExtension {
-        let effectiveManifest: RemoteExtensionManifest
-        let script: String
-
-        if let builtIn = BuiltInExtensions.entry(forUniqueKey: manifest.uniqueKey),
-           (manifest.sourceCodeUrl?.hasPrefix("builtin://") == true ||
-            compareSemanticVersions(builtIn.manifest.version, manifest.version) != .orderedAscending) {
-            effectiveManifest = builtIn.manifest
-            script = builtIn.script
-        } else {
-            guard let srcString = manifest.sourceCodeUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  let srcURL = URL(string: srcString) else {
-                throw RepositoryError.missingScriptURL(manifest.name)
-            }
-
-            var request = URLRequest(url: srcURL)
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.setValue("Yume/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
-
-            let (data, response) = try await session.data(for: request)
-            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                throw RepositoryError.httpStatus(http.statusCode, srcString)
-            }
-            effectiveManifest = manifest
-            script = String(data: data, encoding: .utf8) ?? ""
+        guard let srcString = manifest.sourceCodeUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let srcURL = URL(string: srcString) else {
+            throw RepositoryError.missingScriptURL(manifest.name)
         }
 
-        let filename = "\(effectiveManifest.uniqueKey).js"
-        let destURL = extensionsDirectory.appendingPathComponent(filename)
-        try script.write(to: destURL, atomically: true, encoding: .utf8)
+        var request = URLRequest(url: srcURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Yume/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
 
-        let installed = InstalledExtension(manifest: effectiveManifest, localScriptFilename: filename)
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw RepositoryError.httpStatus(http.statusCode, srcString)
+        }
+        guard let script = String(data: data, encoding: .utf8) else {
+            throw JSExtensionError.evaluationFailed(source: manifest.name, detail: L10n.text("The script is not encoded in UTF-8."))
+        }
 
-        // Verify the script initializes cleanly in JavaScriptCore before committing.
+        let installed = InstalledExtension(manifest: manifest, localScriptFilename: "\(manifest.uniqueKey).js")
         _ = try JSExtensionRuntime(installedExtension: installed, scriptSource: script, session: session)
+        try script.write(to: scriptURL(for: installed), atomically: true, encoding: .utf8)
 
         var list = loadInstalledExtensions()
         list.removeAll { $0.uniqueKey == installed.uniqueKey }
@@ -177,32 +175,6 @@ public final class ExtensionRepositoryService: @unchecked Sendable {
         list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         saveInstalledExtensions(list)
         return installed
-    }
-
-    @discardableResult
-    public func upgradeBuiltInExtensionsIfNeeded() -> [InstalledExtension] {
-        var list = loadInstalledExtensions()
-        var changed = false
-
-        for idx in list.indices {
-            let ext = list[idx]
-            guard let builtIn = BuiltInExtensions.entry(forUniqueKey: ext.uniqueKey) else { continue }
-            let needsUpgrade = compareSemanticVersions(builtIn.manifest.version, ext.version) == .orderedDescending
-                || ext.sourceCodeUrl != builtIn.manifest.sourceCodeUrl
-            guard needsUpgrade else { continue }
-
-            let filename = "\(builtIn.manifest.uniqueKey).js"
-            let destURL = extensionsDirectory.appendingPathComponent(filename)
-            if (try? builtIn.script.write(to: destURL, atomically: true, encoding: .utf8)) != nil {
-                list[idx] = InstalledExtension(manifest: builtIn.manifest, localScriptFilename: filename)
-                changed = true
-            }
-        }
-
-        if changed {
-            saveInstalledExtensions(list)
-        }
-        return list
     }
 
     public func removeExtension(uniqueKey: String) {

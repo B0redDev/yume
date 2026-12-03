@@ -20,11 +20,11 @@ struct CatalogGridView: View {
         Group {
             if store.installedExtensions.isEmpty && !store.isSyncingRepos {
                 ContentUnavailableView {
-                    Label("Nessuna estensione attiva", systemImage: "puzzlepiece.extension")
+                    Label(L10n.text("No active extensions"), systemImage: "puzzlepiece.extension")
                 } description: {
-                    Text("Installa almeno una fonte Mangayomi dalla sezione Estensioni per iniziare a sfogliare e scaricare manga.")
+                    Text(L10n.text("Install at least one Mangayomi source from the Extensions section to start browsing and downloading manga."))
                 } actions: {
-                    Button("Apri Estensioni") {
+                    Button(L10n.text("Open Extensions")) {
                         store.selection = .extensions
                     }
                     .buttonStyle(.borderedProminent)
@@ -41,19 +41,19 @@ struct CatalogGridView: View {
                 .scrollDisabled(true)
             } else if let err = store.catalogError, store.filteredCatalogItems.isEmpty {
                 ContentUnavailableView {
-                    Label("Impossibile caricare la fonte", systemImage: "exclamationmark.triangle")
+                    Label(L10n.text("Unable to load source"), systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(err)
                 } actions: {
                     HStack(spacing: 10) {
-                        Button("Riprova") {
+                        Button(L10n.text("Retry")) {
                             Task { await store.reloadCatalog() }
                         }
                         .buttonStyle(.borderedProminent)
 
                         if let ext = activeSourceExtension,
                            let url = URL(string: ext.baseUrl), !ext.baseUrl.isEmpty {
-                            Button("Apri nel browser integrato") {
+                            Button(L10n.text("Open in built-in browser")) {
                                 browserTarget = (ext.name, url)
                             }
                             .buttonStyle(.bordered)
@@ -62,66 +62,83 @@ struct CatalogGridView: View {
                 }
             } else if store.filteredCatalogItems.isEmpty {
                 ContentUnavailableView(
-                    "Nessun manga trovato",
+                    L10n.text("No manga found"),
                     systemImage: "magnifyingglass",
-                    description: Text("Premi Invio nella barra di ricerca per interrogare direttamente le fonti attive o modifica il filtro lingua.")
+                    description: Text(L10n.text("Press Return in the search bar to query active sources directly, or change the language filter."))
                 )
             } else {
+                let groups = store.catalogGroups
+                let selectedGroupId = store.selectedManga.flatMap { selected in
+                    groups.first { $0.contains(mangaId: selected.id) }?.id
+                }
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         LazyVGrid(columns: columns, spacing: 20) {
-                            ForEach(store.filteredCatalogItems) { manga in
-                                let inLibrary = store.library.contains(mangaId: manga.id)
+                            ForEach(groups) { group in
+                                let libraryEntry = group.members.lazy.compactMap { store.library.entry(containing: $0.id) }.first
                                 MangaGridCard(
-                                    manga: manga,
-                                    isSelected: store.selectedManga?.id == manga.id,
-                                    isInLibrary: inLibrary,
-                                    downloadedCount: downloadedCount(for: manga),
+                                    group: group,
+                                    isSelected: selectedGroupId == group.id,
+                                    isInLibrary: libraryEntry != nil,
+                                    downloadedCount: group.members.reduce(0) { $0 + downloadedCount(for: $1) },
                                     store: store
                                 )
+                                .id(group.id)
                                 .onTapGesture {
-                                    if store.selectedManga?.id == manga.id {
+                                    if selectedGroupId == group.id {
                                         store.clearSelection()
                                     } else {
-                                        store.selectManga(manga)
+                                        store.selectGroup(group)
                                     }
                                 }
                                 .contextMenu {
-                                    Button {
-                                        store.library.toggle(manga)
-                                    } label: {
-                                        Label(
-                                            inLibrary ? "Rimuovi dalla libreria" : "Aggiungi alla libreria",
-                                            systemImage: inLibrary ? "bookmark.slash" : "bookmark"
-                                        )
+                                    if let libraryEntry {
+                                        Button {
+                                            store.library.remove(mangaId: libraryEntry.id)
+                                        } label: {
+                                            Label(L10n.text("Remove from library"), systemImage: "bookmark.slash")
+                                        }
+                                    } else {
+                                        Button {
+                                            store.library.add(group.primary, linkedSources: group.members)
+                                        } label: {
+                                            Label(L10n.text("Add to library"), systemImage: "bookmark")
+                                        }
                                     }
                                 }
                             }
                         }
 
                         if store.hasNextPage {
-                            HStack {
-                                Spacer()
-                                Button {
-                                    Task { await store.loadMoreCatalog() }
-                                } label: {
-                                    if store.isLoadingCatalog {
-                                        ProgressView()
-                                            .controlSize(.small)
-                                            .padding(.horizontal, 12)
-                                    } else {
-                                        Text("Carica altri titoli")
-                                    }
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 6)
+                                // Re-runs after each page, so a short page that leaves this visible keeps loading.
+                                .task(id: store.catalogItems.count) {
+                                    await store.loadMoreCatalog()
                                 }
-                                .buttonStyle(.bordered)
-                                .disabled(store.isLoadingCatalog)
-                                Spacer()
-                            }
-                            .padding(.top, 6)
                         }
                     }
                     .padding(20)
                 }
+                .gridKeyboardNavigation(
+                    ids: groups.map(\.id),
+                    selectedID: selectedGroupId,
+                    minimumItemWidth: 142,
+                    spacing: 18,
+                    horizontalPadding: 20,
+                    onSelect: { id in
+                        if let group = groups.first(where: { $0.id == id }) {
+                            store.selectGroup(group)
+                        }
+                    },
+                    onActivate: { _ in
+                        if let manga = store.selectedManga {
+                            Task { await store.resumeReadingInReader(for: manga) }
+                        }
+                    }
+                )
                 .overlay(alignment: .topTrailing) {
                     if store.isLoadingCatalog {
                         ProgressView()
@@ -135,7 +152,7 @@ struct CatalogGridView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
-        .searchable(text: $store.searchQuery, placement: .toolbar, prompt: "Cerca manga…")
+        .searchable(text: $store.searchQuery, placement: .toolbar, prompt: L10n.text("Search manga…"))
         .onSubmit(of: .search) {
             Task { await store.reloadCatalog() }
         }
@@ -163,11 +180,18 @@ struct CatalogGridView: View {
 }
 
 private struct MangaGridCard: View {
-    let manga: MangaSummary
+    let group: MangaGroup
     let isSelected: Bool
     let isInLibrary: Bool
     let downloadedCount: Int
     let store: YumeStore
+
+    private var manga: MangaSummary { group.primary }
+
+    private var subtitle: String {
+        guard group.isMerged else { return "\(manga.sourceName) · \(manga.sourceLang)" }
+        return "\(L10n.text("\(group.members.count) sources")) · \(group.languages.joined(separator: " · "))"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -179,29 +203,33 @@ private struct MangaGridCard: View {
                 maxPixelSize: 400
             )
             .aspectRatio(180.0 / 256.0, contentMode: .fit)
+            .overlay(alignment: .bottomLeading) {
+                if group.isMerged {
+                    CoverBadge(
+                        systemImage: "square.stack.fill",
+                        text: "\(group.members.count)",
+                        tint: .black.opacity(0.75),
+                        label: L10n.text("Available from \(group.members.count) sources")
+                    )
+                    .padding(7)
+                }
+            }
             .overlay(alignment: .top) {
                 if isInLibrary || downloadedCount > 0 {
                     HStack(spacing: 4) {
                         if isInLibrary {
-                            Label("In libreria", systemImage: "bookmark.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .lineLimit(1)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(Color.accentColor.opacity(0.92), in: Capsule())
-                                .foregroundStyle(.white)
+                            CoverBadge(systemImage: "bookmark.fill", tint: Color.accentColor.opacity(0.92), label: L10n.text("In library"))
                         }
 
                         Spacer(minLength: 4)
 
                         if downloadedCount > 0 {
-                            Text("\(downloadedCount) scaricati")
-                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                .lineLimit(1)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(.black.opacity(0.75), in: Capsule())
-                                .foregroundStyle(.white)
+                            CoverBadge(
+                                systemImage: "arrow.down",
+                                text: "\(downloadedCount)",
+                                tint: .black.opacity(0.75),
+                                label: L10n.text("\(downloadedCount) downloaded")
+                            )
                         }
                     }
                     .padding(7)
@@ -214,7 +242,7 @@ private struct MangaGridCard: View {
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(.primary)
 
-            Text("\(manga.sourceName) · \(manga.sourceLang)")
+            Text(subtitle)
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

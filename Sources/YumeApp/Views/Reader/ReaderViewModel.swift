@@ -56,70 +56,49 @@ final class ReaderViewModel {
 
     var layoutMode: ReaderLayoutMode {
         get { store.readingProgress.preferences.layoutMode }
-        set {
-            var prefs = store.readingProgress.preferences
-            prefs.layoutMode = newValue
-            store.readingProgress.preferences = prefs
-            zoomScale = 1.0
-            showEndOfChapterOverlay = false
-            if newValue == .webtoon {
-                webtoonScrollTarget = currentPageIndex
-            }
-            ensurePagesLoadedAround(currentPageIndex)
-            resetAutoHideTimer()
-        }
+        set { store.readingProgress.preferences.layoutMode = newValue }
     }
 
     var direction: ReadingDirection {
         get { store.readingProgress.preferences.direction }
-        set {
-            var prefs = store.readingProgress.preferences
-            prefs.direction = newValue
-            store.readingProgress.preferences = prefs
-            resetAutoHideTimer()
-        }
+        set { store.readingProgress.preferences.direction = newValue }
     }
 
     var fitMode: ReaderFitMode {
         get { store.readingProgress.preferences.fitMode }
-        set {
-            var prefs = store.readingProgress.preferences
-            prefs.fitMode = newValue
-            store.readingProgress.preferences = prefs
-            zoomScale = 1.0
-            resetAutoHideTimer()
-        }
+        set { store.readingProgress.preferences.fitMode = newValue }
     }
 
     var backdrop: ReaderBackdrop {
         get { store.readingProgress.preferences.backdrop }
-        set {
-            var prefs = store.readingProgress.preferences
-            prefs.backdrop = newValue
-            store.readingProgress.preferences = prefs
-            resetAutoHideTimer()
-        }
+        set { store.readingProgress.preferences.backdrop = newValue }
     }
 
     var paperTone: ReaderPaperTone {
         get { store.readingProgress.preferences.paperTone }
-        set {
-            var prefs = store.readingProgress.preferences
-            prefs.paperTone = newValue
-            store.readingProgress.preferences = prefs
-            resetAutoHideTimer()
-        }
+        set { store.readingProgress.preferences.paperTone = newValue }
     }
 
     var singleFirstPageInSpread: Bool {
         get { store.readingProgress.preferences.singleFirstPageInSpread }
-        set {
-            var prefs = store.readingProgress.preferences
-            prefs.singleFirstPageInSpread = newValue
-            store.readingProgress.preferences = prefs
-            ensurePagesLoadedAround(currentPageIndex)
-            resetAutoHideTimer()
+        set { store.readingProgress.preferences.singleFirstPageInSpread = newValue }
+    }
+
+    func preferencesDidChange(from previous: ReaderPreferences, to current: ReaderPreferences) {
+        let layoutChanged = previous.layoutMode != current.layoutMode
+        if layoutChanged || previous.fitMode != current.fitMode {
+            zoomScale = 1.0
         }
+        if layoutChanged {
+            showEndOfChapterOverlay = false
+            if current.layoutMode == .webtoon {
+                webtoonScrollTarget = currentPageIndex
+            }
+        }
+        if layoutChanged || previous.singleFirstPageInSpread != current.singleFirstPageInSpread {
+            ensurePagesLoadedAround(currentPageIndex)
+        }
+        resetAutoHideTimer()
     }
 
     // MARK: - Derived State
@@ -142,15 +121,6 @@ final class ReaderViewModel {
 
     var nextChapter: ReaderChapterEntry? {
         hasNextChapter ? session.chapters[session.activeChapterIndex + 1] : nil
-    }
-
-    var backdropColor: Color {
-        switch backdrop {
-        case .black:
-            return Color(red: 0.039, green: 0.039, blue: 0.047) // #0A0A0C
-        case .graphite:
-            return Color(red: 0.090, green: 0.090, blue: 0.102) // #171719
-        }
     }
 
     var bookmarkedPages: [Int] {
@@ -222,13 +192,13 @@ final class ReaderViewModel {
         if layoutMode == .spread {
             let slot = activeSpreadSlot
             if slot.count == 2 {
-                return "Pagine \(slot[0] + 1)–\(slot[1] + 1) di \(pages.count)"
+                return L10n.text("Pages \(slot[0] + 1)–\(slot[1] + 1) of \(pages.count)")
             }
             if let solo = slot.first {
-                return "Pagina \(solo + 1) di \(pages.count)"
+                return L10n.text("Page \(solo + 1) of \(pages.count)")
             }
         }
-        return "Pagina \(currentPageIndex + 1) di \(pages.count)"
+        return L10n.text("Page \(currentPageIndex + 1) of \(pages.count)")
     }
 
     var progressFraction: Double {
@@ -387,7 +357,7 @@ final class ReaderViewModel {
             } else if hasPreviousChapter {
                 openChapter(at: session.activeChapterIndex - 1, startAtEnd: true)
             } else {
-                showToast("Sei già alla prima pagina")
+                showToast(L10n.text("You're already on the first page"))
             }
 
         case .spread:
@@ -398,7 +368,7 @@ final class ReaderViewModel {
             } else if hasPreviousChapter {
                 openChapter(at: session.activeChapterIndex - 1, startAtEnd: true)
             } else {
-                showToast("Sei già alla prima pagina")
+                showToast(L10n.text("You're already on the first page"))
             }
 
         case .webtoon:
@@ -407,7 +377,7 @@ final class ReaderViewModel {
             } else if hasPreviousChapter {
                 openChapter(at: session.activeChapterIndex - 1, startAtEnd: true)
             } else {
-                showToast("Sei già alla prima pagina")
+                showToast(L10n.text("You're already on the first page"))
             }
         }
     }
@@ -457,7 +427,7 @@ final class ReaderViewModel {
 
     func toggleDirection() {
         direction = (direction == .rtl) ? .ltr : .rtl
-        showToast("Direzione: \(direction.displayName)")
+        showToast(L10n.text("Direction: \(direction.displayName)"))
     }
 
     func toggleBookmark() {
@@ -469,7 +439,7 @@ final class ReaderViewModel {
             pageIndex: currentPageIndex,
             totalPages: pages.count
         )
-        showToast(added ? "Segnalibro aggiunto" : "Segnalibro rimosso")
+        showToast(added ? L10n.text("Bookmark added") : L10n.text("Bookmark removed"))
         revealHUDAndResetTimer()
     }
 

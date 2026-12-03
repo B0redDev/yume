@@ -43,8 +43,6 @@ struct ExtensionsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                summaryBar
-
                 if let err = store.repoSyncError ?? store.extensionActionError {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -58,10 +56,10 @@ struct ExtensionsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    sectionHeader("Installate", count: filteredInstalled.count)
+                    sectionHeader(L10n.text("Installed"), count: filteredInstalled.count)
 
                     if filteredInstalled.isEmpty {
-                        Text("Nessuna fonte installata corrisponde alla ricerca.")
+                        Text(L10n.text("No installed sources match your search."))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 8)
@@ -75,7 +73,7 @@ struct ExtensionsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    sectionHeader("Disponibili", count: filteredAvailable.count)
+                    sectionHeader(L10n.text("Available"), count: filteredAvailable.count)
 
                     if store.isSyncingRepos && store.remoteCatalog.isEmpty {
                         LazyVGrid(columns: columns, spacing: 12) {
@@ -84,13 +82,13 @@ struct ExtensionsView: View {
                             }
                         }
                     } else if filteredAvailable.isEmpty {
-                        Text("Nessun'altra fonte disponibile con questi filtri.")
+                        Text(L10n.text("No other sources available with these filters."))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 8)
                     } else {
                         LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(filteredAvailable) { manifest in
+                            ForEach(filteredAvailable, id: \.uniqueKey) { manifest in
                                 availableCard(manifest)
                             }
                         }
@@ -101,24 +99,24 @@ struct ExtensionsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
-        .searchable(text: $store.extensionSearchQuery, placement: .toolbar, prompt: "Cerca fonti…")
+        .searchable(text: $store.extensionSearchQuery, placement: .toolbar, prompt: L10n.text("Search sources…"))
         .toolbar {
             ToolbarItemGroup(placement: .automatic) {
-                Picker("Lingua", selection: $store.extensionLanguageFilter) {
+                Picker(L10n.text("Language"), selection: $store.extensionLanguageFilter) {
                     ForEach(LanguageFilter.allCases) { lang in
-                        Text(lang.rawValue).tag(lang)
+                        Text(lang.displayName).tag(lang)
                     }
                 }
                 .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 146)
+                .pickerStyle(.menu)
+                .fixedSize()
 
                 Button {
                     showCatalogsSheet = true
                 } label: {
-                    Label("Cataloghi", systemImage: "tray.full")
+                    Label(L10n.text("Catalogs"), systemImage: "tray.full")
                 }
-                .help("Gestisci i cataloghi fonti")
+                .help(L10n.text("Manage source catalogs"))
 
                 Button {
                     Task { await store.syncRepositories() }
@@ -127,40 +125,15 @@ struct ExtensionsView: View {
                         ProgressView()
                             .controlSize(.small)
                     } else {
-                        Label("Aggiorna", systemImage: "arrow.clockwise")
+                        Label(L10n.text("Refresh"), systemImage: "arrow.clockwise")
                     }
                 }
                 .disabled(store.isSyncingRepos)
-                .help("Aggiorna elenco fonti")
+                .help(L10n.text("Refresh source list"))
             }
         }
         .sheet(isPresented: $showCatalogsSheet) {
             CatalogsSheet(store: store)
-        }
-    }
-
-    private var summaryBar: some View {
-        HStack(spacing: 12) {
-            Text("\(store.installedExtensions.count) fonti installate · \(filteredAvailable.count) disponibili")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-
-            Spacer()
-
-            Button {
-                showCatalogsSheet = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "tray.full")
-                        .font(.caption)
-                    Text("Gestisci cataloghi (\(store.repositories.count))")
-                        .monospacedDigit()
-                }
-                .font(.caption.weight(.medium))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
         }
     }
 
@@ -219,7 +192,7 @@ struct ExtensionsView: View {
             } else {
                 HStack(spacing: 6) {
                     if update != nil {
-                        Button("Aggiorna") {
+                        Button(L10n.text("Update")) {
                             Task { await store.updateExtension(uniqueKey: ext.uniqueKey) }
                         }
                         .buttonStyle(.borderedProminent)
@@ -227,7 +200,7 @@ struct ExtensionsView: View {
                         .controlSize(.small)
                     }
 
-                    Button("Rimuovi") {
+                    Button(L10n.text("Remove")) {
                         store.removeExtension(uniqueKey: ext.uniqueKey)
                     }
                     .buttonStyle(.bordered)
@@ -286,7 +259,7 @@ struct ExtensionsView: View {
                 ProgressView()
                     .controlSize(.small)
             } else {
-                Button("Installa") {
+                Button(L10n.text("Install")) {
                     Task {
                         if let installed = try? await store.installExtension(manifest),
                            store.catalogItems.isEmpty {
@@ -375,9 +348,9 @@ private struct CatalogsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Cataloghi fonti")
+                Text(L10n.text("Source catalogs"))
                     .font(.title3.weight(.semibold))
-                Text("Scegli gli elenchi da cui scaricare nuove fonti manga.")
+                Text(L10n.text("Choose the catalogs to download new manga sources from."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -395,7 +368,7 @@ private struct CatalogsSheet: View {
                                 Text(repo.name)
                                     .font(.system(size: 13, weight: .semibold))
                                 if repo.extensionCount > 0 {
-                                    Text("\(repo.extensionCount) fonti")
+                                    Text(L10n.text("\(repo.extensionCount) sources"))
                                         .font(.caption2.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                         .padding(.horizontal, 6)
@@ -421,7 +394,7 @@ private struct CatalogsSheet: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.borderless)
-                            .help("Rimuovi catalogo")
+                            .help(L10n.text("Remove catalog"))
                         }
                     }
                     .padding(10)
@@ -437,16 +410,16 @@ private struct CatalogsSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Aggiungi un elenco personalizzato")
+                Text(L10n.text("Add a custom catalog"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
 
                 HStack(spacing: 8) {
-                    TextField("Incolla URL dell'elenco…", text: $newCatalogURL)
+                    TextField(L10n.text("Paste catalog URL…"), text: $newCatalogURL)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { addCatalog() }
 
-                    Button("Aggiungi") {
+                    Button(L10n.text("Add")) {
                         addCatalog()
                     }
                     .buttonStyle(.bordered)
@@ -462,7 +435,7 @@ private struct CatalogsSheet: View {
                         ProgressView()
                             .controlSize(.small)
                     } else {
-                        Label("Aggiorna elenchi", systemImage: "arrow.clockwise")
+                        Label(L10n.text("Refresh catalogs"), systemImage: "arrow.clockwise")
                     }
                 }
                 .buttonStyle(.bordered)
@@ -470,7 +443,7 @@ private struct CatalogsSheet: View {
 
                 Spacer()
 
-                Button("Fine") {
+                Button(L10n.text("Done")) {
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)

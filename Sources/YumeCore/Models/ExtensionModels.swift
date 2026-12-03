@@ -20,7 +20,13 @@ public struct ExtensionRepository: Codable, Identifiable, Hashable, Sendable {
         self.extensionCount = extensionCount
     }
 
+    static let yumeLibrary = ExtensionRepository(
+        name: "Yume Library",
+        url: "https://raw.githubusercontent.com/B0redDev/yume-sources/main/index.json"
+    )
+
     public static let defaultRepositories: [ExtensionRepository] = [
+        yumeLibrary,
         ExtensionRepository(
             name: "m2k3a (Wotaku)",
             url: "https://raw.githubusercontent.com/m2k3a/mangayomi-extensions/main/index.json"

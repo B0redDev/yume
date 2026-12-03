@@ -13,7 +13,7 @@ struct LibraryView: View {
     ]
 
     private var showsResumeStrip: Bool {
-        store.libraryFilter == .all
+        store.selection == .library(.all)
             && store.librarySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !store.resumeLibraryEntries.isEmpty
     }
@@ -22,23 +22,23 @@ struct LibraryView: View {
         Group {
             if store.library.entries.isEmpty {
                 ContentUnavailableView {
-                    Label("La tua libreria è vuota", systemImage: "books.vertical")
+                    Label(L10n.text("Your library is empty"), systemImage: "books.vertical")
                 } description: {
-                    Text("Aggiungi i manga che vuoi seguire dalle fonti in Esplora per ritrovarli subito qui.")
+                    Text(L10n.text("Add the manga you want to follow from the sources in Browse to find them here quickly."))
                 } actions: {
-                    Button("Esplora le fonti") {
+                    Button(L10n.text("Browse sources")) {
                         store.selection = .allSources
                     }
                     .buttonStyle(.borderedProminent)
                 }
             } else if store.filteredLibraryEntries.isEmpty {
                 ContentUnavailableView {
-                    Label("Nessun manga trovato", systemImage: "magnifyingglass")
+                    Label(L10n.text("No manga found"), systemImage: "magnifyingglass")
                 } description: {
-                    Text("Nessun titolo corrisponde ai filtri attuali.")
+                    Text(L10n.text("No titles match the current filters."))
                 } actions: {
-                    Button("Mostra tutti") {
-                        store.libraryFilter = .all
+                    Button(L10n.text("Show all")) {
+                        store.selection = .library(.all)
                         store.librarySearchQuery = ""
                     }
                     .buttonStyle(.bordered)
@@ -54,32 +54,44 @@ struct LibraryView: View {
                     }
                     .padding(20)
                 }
+                .gridKeyboardNavigation(
+                    ids: store.filteredLibraryEntries.map(\.id),
+                    selectedID: selectedEntryId,
+                    minimumItemWidth: 142,
+                    spacing: 18,
+                    horizontalPadding: 20,
+                    onSelect: { id in
+                        if let entry = store.library.entry(for: id) {
+                            store.selectLibraryEntry(entry)
+                        }
+                    },
+                    onActivate: { id in
+                        if let entry = store.library.entry(for: id) {
+                            Task { await store.resumeReadingInReader(for: entry.manga) }
+                        }
+                    }
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
-        .searchable(text: $store.librarySearchQuery, placement: .toolbar, prompt: "Cerca nella libreria…")
+        .searchable(text: $store.librarySearchQuery, placement: .toolbar, prompt: L10n.text("Search library…"))
     }
 
     private var resumeSection: some View {
         VStack(alignment: .leading, spacing: 11) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Continua a leggere")
-                    .font(.system(size: 14, weight: .semibold))
-                Text("Riprendi da dove avevi interrotto")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text(L10n.text("Continue reading"))
+                .font(.system(size: 14, weight: .semibold))
 
             LazyVGrid(columns: resumeColumns, spacing: 12) {
                 ForEach(store.resumeLibraryEntries) { entry in
                     ResumeReadingCard(
                         entry: entry,
                         latestProgress: store.readingProgress.latestProgress(forSeriesKey: entry.id),
-                        isSelected: store.selectedManga?.id == entry.manga.id,
+                        isSelected: selectedEntryId == entry.id,
                         isResuming: store.resumingMangaId == entry.id,
                         store: store,
-                        onSelect: { toggleSelection(for: entry.manga) },
+                        onSelect: { toggleSelection(for: entry) },
                         onResume: { Task { await store.resumeReadingInReader(for: entry.manga) } }
                     )
                 }
@@ -91,7 +103,7 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 11) {
             if showsResumeStrip {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("La tua libreria")
+                    Text(L10n.text("Your library"))
                         .font(.system(size: 14, weight: .semibold))
                     Text("(\(store.filteredLibraryEntries.count))")
                         .font(.caption.monospacedDigit())
@@ -105,23 +117,24 @@ struct LibraryView: View {
                     LibraryGridCard(
                         entry: entry,
                         latestProgress: latest,
-                        isSelected: store.selectedManga?.id == entry.manga.id,
+                        isSelected: selectedEntryId == entry.id,
                         downloadedCount: downloadedCount(for: entry.manga),
                         store: store
                     )
+                    .id(entry.id)
                     .onTapGesture {
-                        toggleSelection(for: entry.manga)
+                        toggleSelection(for: entry)
                     }
                     .contextMenu {
-                        Button(latest == nil ? "Inizia a leggere" : "Riprendi lettura") {
+                        Button(latest == nil ? L10n.text("Start reading") : L10n.text("Resume reading")) {
                             Task { await store.resumeReadingInReader(for: entry.manga) }
                         }
 
-                        Button("Apri dettagli") {
-                            store.selectManga(entry.manga)
+                        Button(L10n.text("Open details")) {
+                            store.selectLibraryEntry(entry)
                         }
 
-                        Menu("Stato") {
+                        Menu(L10n.text("Status")) {
                             ForEach(LibraryCategory.allCases) { category in
                                 Button {
                                     store.library.setCategory(category, for: entry.id)
@@ -137,7 +150,7 @@ struct LibraryView: View {
 
                         Divider()
 
-                        Button("Rimuovi dalla libreria", role: .destructive) {
+                        Button(L10n.text("Remove from library"), role: .destructive) {
                             if store.selectedManga?.id == entry.id {
                                 store.clearSelection()
                             }
@@ -149,11 +162,16 @@ struct LibraryView: View {
         }
     }
 
-    private func toggleSelection(for manga: MangaSummary) {
-        if store.selectedManga?.id == manga.id {
+    /// The entry shown in the inspector, also while it shows one of the entry's linked sources.
+    private var selectedEntryId: String? {
+        store.selectedManga.flatMap { store.library.entry(containing: $0.id)?.id }
+    }
+
+    private func toggleSelection(for entry: LibraryEntry) {
+        if selectedEntryId == entry.id {
             store.clearSelection()
         } else {
-            store.selectManga(manga)
+            store.selectLibraryEntry(entry)
         }
     }
 
@@ -181,10 +199,10 @@ private struct ResumeReadingCard: View {
     private var footerLabel: String {
         guard let latestProgress else { return entry.manga.sourceName }
         if latestProgress.isCompleted {
-            return "Completato"
+            return L10n.text("Completed")
         }
         if latestProgress.totalPages > 0 {
-            return "Pagina \(latestProgress.lastPageIndex + 1) di \(latestProgress.totalPages)"
+            return L10n.text("Page \(latestProgress.lastPageIndex + 1) of \(latestProgress.totalPages)")
         }
         return entry.manga.sourceName
     }
@@ -231,7 +249,7 @@ private struct ResumeReadingCard: View {
                                 .controlSize(.mini)
                                 .padding(.horizontal, 10)
                         } else {
-                            Text("Riprendi")
+                            Text(L10n.text("Resume"))
                                 .font(.system(size: 11.5, weight: .semibold))
                         }
                     }
@@ -308,27 +326,29 @@ private struct LibraryGridCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay(alignment: .top) {
-                if entry.category == .completed || downloadedCount > 0 {
+                if entry.category == .completed || entry.newChapterCount > 0 || downloadedCount > 0 {
                     HStack(spacing: 4) {
                         if entry.category == .completed {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 3.5)
-                                .background(Color.green.opacity(0.9), in: Capsule())
-                                .foregroundStyle(.white)
+                            CoverBadge(systemImage: "checkmark", tint: Color.green.opacity(0.9), label: L10n.text("Finished reading"))
+                        }
+
+                        if entry.newChapterCount > 0 {
+                            CoverBadge(
+                                text: L10n.text("\(entry.newChapterCount) new"),
+                                tint: Color.accentColor,
+                                label: L10n.text("\(entry.newChapterCount) new chapters")
+                            )
                         }
 
                         Spacer(minLength: 4)
 
                         if downloadedCount > 0 {
-                            Text("\(downloadedCount) scaricati")
-                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                .lineLimit(1)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(.black.opacity(0.75), in: Capsule())
-                                .foregroundStyle(.white)
+                            CoverBadge(
+                                systemImage: "arrow.down",
+                                text: "\(downloadedCount)",
+                                tint: .black.opacity(0.75),
+                                label: L10n.text("\(downloadedCount) downloaded")
+                            )
                         }
                     }
                     .padding(7)

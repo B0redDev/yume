@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import YumeCore
 
 struct WebViewCookieSheet: View {
     let title: String
@@ -16,7 +17,7 @@ struct WebViewCookieSheet: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Verifica sito per \(title)")
+                    Text(L10n.text("Verify site for \(title)"))
                         .font(.headline)
                     Text(currentURLString.isEmpty ? url.absoluteString : currentURLString)
                         .font(.system(.caption, design: .monospaced))
@@ -38,14 +39,14 @@ struct WebViewCookieSheet: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
-                .help("Ricarica pagina")
+                .help(L10n.text("Reload page"))
 
-                Button("Annulla") {
+                Button(L10n.text("Cancel")) {
                     dismiss()
                 }
                 .buttonStyle(.bordered)
 
-                Button("Fatto e ricarica") {
+                Button(L10n.text("Done and reload")) {
                     syncCookiesAndFinish()
                 }
                 .buttonStyle(.borderedProminent)

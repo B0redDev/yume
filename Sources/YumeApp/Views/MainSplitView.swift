@@ -3,14 +3,13 @@ import YumeCore
 
 struct MainSplitView: View {
     @Bindable var store: YumeStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var shouldShowInspector: Bool {
         guard store.selectedManga != nil else { return false }
         switch store.selection {
         case .library, .allSources, .source:
             return true
-        case .downloads, .downloaded, .extensions:
+        case .downloads, .extensions:
             return false
         }
     }
@@ -21,45 +20,28 @@ struct MainSplitView: View {
                 SidebarView(store: store)
                     .navigationSplitViewColumnWidth(min: 208, ideal: 228, max: 268)
             } detail: {
-                ZStack(alignment: .trailing) {
-                    detailContent
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    if shouldShowInspector {
+                detailContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .inspector(isPresented: Binding(
+                        get: { shouldShowInspector },
+                        set: { if !$0 { store.clearSelection() } }
+                    )) {
                         MangaInspectorView(store: store)
-                            .frame(width: 364)
-                            .frame(maxHeight: .infinity)
-                            .background(Color(nsColor: .windowBackgroundColor))
-                            .overlay(alignment: .leading) {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.11))
-                                    .frame(width: 1)
-                            }
-                            .shadow(color: .black.opacity(0.24), radius: 20, x: -6, y: 0)
-                            .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-                            .zIndex(10)
+                            .inspectorColumnWidth(min: 320, ideal: 364, max: 460)
                     }
-                }
-                .clipped()
-                .animation(
-                    reduceMotion
-                        ? .easeOut(duration: 0.14)
-                        : .timingCurve(0.23, 1, 0.32, 1, duration: 0.24),
-                    value: shouldShowInspector
-                )
-                .navigationTitle(store.currentSourceTitle)
-                .toolbar {
-                    if store.activeReaderSession == nil {
-                        switch store.selection {
-                        case .library:
-                            libraryToolbarItems
-                        case .allSources, .source:
-                            catalogToolbarItems
-                        case .downloads, .downloaded, .extensions:
-                            ToolbarItemGroup(placement: .automatic) {}
+                    .navigationTitle(store.currentSourceTitle)
+                    .toolbar {
+                        if store.activeReaderSession == nil {
+                            switch store.selection {
+                            case .library:
+                                libraryToolbarItems
+                            case .allSources, .source:
+                                catalogToolbarItems
+                            case .downloads, .extensions:
+                                ToolbarItemGroup(placement: .automatic) {}
+                            }
                         }
                     }
-                }
             }
             .opacity(store.activeReaderSession == nil ? 1 : 0)
             .allowsHitTesting(store.activeReaderSession == nil)
@@ -96,8 +78,6 @@ struct MainSplitView: View {
             CatalogGridView(store: store)
         case .downloads:
             DownloadsView(store: store)
-        case .downloaded:
-            DownloadedLibraryView(store: store)
         case .extensions:
             ExtensionsView(store: store)
         }
@@ -106,16 +86,8 @@ struct MainSplitView: View {
     @ToolbarContentBuilder
     private var libraryToolbarItems: some ToolbarContent {
         ToolbarItemGroup(placement: .automatic) {
-            Picker("Stato", selection: $store.libraryFilter) {
-                ForEach(LibraryFilter.allCases) { filter in
-                    Text(filter.displayName).tag(filter)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 316)
-
             Menu {
-                Picker("Ordina per", selection: Binding(
+                Picker(L10n.text("Sort by"), selection: Binding(
                     get: { store.library.sortOrder },
                     set: { store.library.sortOrder = $0 }
                 )) {
@@ -124,37 +96,37 @@ struct MainSplitView: View {
                     }
                 }
             } label: {
-                Label("Ordina", systemImage: "arrow.up.arrow.down")
+                Label(L10n.text("Sort"), systemImage: "arrow.up.arrow.down")
             }
-            .help("Ordina libreria")
+            .help(L10n.text("Sort library"))
         }
     }
 
     @ToolbarContentBuilder
     private var catalogToolbarItems: some ToolbarContent {
         ToolbarItemGroup(placement: .automatic) {
-            Picker("Modalità", selection: $store.browseMode) {
+            Picker(L10n.text("Mode"), selection: $store.browseMode) {
                 ForEach(BrowseMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+                    Text(mode.displayName).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 158)
+            .fixedSize()
 
-            Picker("Lingua", selection: $store.languageFilter) {
+            Picker(L10n.text("Language"), selection: $store.languageFilter) {
                 ForEach(LanguageFilter.allCases) { lang in
-                    Text(lang.rawValue).tag(lang)
+                    Text(lang.displayName).tag(lang)
                 }
             }
-            .pickerStyle(.segmented)
-            .frame(width: 146)
+            .pickerStyle(.menu)
+            .fixedSize()
 
             Button {
                 Task { await store.reloadCatalog() }
             } label: {
-                Label("Aggiorna catalogo", systemImage: "arrow.clockwise")
+                Label(L10n.text("Refresh catalog"), systemImage: "arrow.clockwise")
             }
-            .help("Ricarica catalogo")
+            .help(L10n.text("Reload catalog"))
         }
     }
 }

@@ -42,12 +42,12 @@ struct YumeApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(after: .newItem) {
-                Button("Sincronizza repository") {
+                Button(L10n.text("Sync catalogs")) {
                     Task { await store.syncRepositories() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
 
-                Button("Apri cartella download") {
+                Button(L10n.text("Open downloads folder")) {
                     try? FileManager.default.createDirectory(
                         at: store.downloadManager.destinationURL,
                         withIntermediateDirectories: true
@@ -56,6 +56,22 @@ struct YumeApp: App {
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             }
+
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button(L10n.text("Find…")) {
+                    NSApp.keyWindow?.toolbar?.items
+                        .lazy
+                        .compactMap { $0 as? NSSearchToolbarItem }
+                        .first?
+                        .beginSearchInteraction()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+            }
+        }
+
+        Settings {
+            SettingsView(readingProgress: store.readingProgress, downloads: store.downloadManager)
         }
     }
 }

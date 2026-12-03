@@ -102,4 +102,25 @@ final class JSRuntimeTests: XCTestCase {
         XCTAssertEqual(pages[0].headers["Referer"], "https://example.org")
         XCTAssertEqual(pages[1].url, "https://example.org/pages/02.jpg")
     }
+
+    func testRenderedRequestsRejectURLsOutsideSourceOrigin() async throws {
+        let installed = InstalledExtension(
+            manifest: RemoteExtensionManifest(name: "RenderedSource", baseUrl: "https://example.org", lang: "en", version: "1.0.0"),
+            localScriptFilename: "renderedsource_en.js"
+        )
+        let runtime = try JSExtensionRuntime(installedExtension: installed, scriptSource: """
+        class DefaultExtension extends MProvider {
+            async getPageList(url) { return new Client().getRendered(url); }
+        }
+        """)
+
+        for url in ["https://other.example/page", "http://example.org/page", "https://example.org:8443/page"] {
+            do {
+                _ = try await runtime.getPageList(url: url)
+                XCTFail("Browser accepted a URL outside the source origin: \(url)")
+            } catch JSExtensionError.evaluationFailed(_, let detail) {
+                XCTAssertEqual(detail, L10n.text("Rendered requests require valid selectors and an HTTPS URL on the source’s host."))
+            }
+        }
+    }
 }

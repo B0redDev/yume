@@ -2,120 +2,133 @@ import AppKit
 import SwiftUI
 import YumeCore
 
+private enum DownloadsTab: String, CaseIterable, Identifiable {
+    case queue
+    case downloaded
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .queue: L10n.text("Queue")
+        case .downloaded: L10n.text("Downloaded")
+        }
+    }
+}
+
 struct DownloadsView: View {
     @Bindable var store: YumeStore
+    @SceneStorage("downloadsTab") private var tab: DownloadsTab = .queue
 
     var body: some View {
         let dm = store.downloadManager
-        VStack(spacing: 0) {
-            headerControls(dm: dm)
-            Divider()
-
-            if dm.tasks.isEmpty {
-                ContentUnavailableView {
-                    Label("Nessun download in coda", systemImage: "arrow.down.circle")
-                } description: {
-                    Text("Seleziona una serie dal catalogo e scegli i capitoli da scaricare dall'ispettore a destra.")
-                } actions: {
-                    Button("Sfoglia catalogo") {
-                        store.selection = .allSources
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(dm.tasks) { item in
-                    DownloadTaskRow(item: item, store: store)
-                }
-                .listStyle(.inset)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            switch tab {
+            case .queue:
+                queue(dm)
+            case .downloaded:
+                DownloadedSeriesView(store: store)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
-    }
-
-    private func headerControls(dm: DownloadManager) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Text(dm.downloadingCount > 0 ? "\(dm.downloadingCount) attivi · \(dm.formattedAggregateSpeed)" : "Coda in attesa")
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-
-                    Text("·")
-                        .foregroundStyle(.secondary)
-
-                    Text(dm.destinationURL.path)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-
-            Spacer()
-
-            Picker("Formato", selection: Binding(
-                get: { dm.exportFormat },
-                set: { dm.exportFormat = $0 }
-            )) {
-                ForEach(ExportFormat.allCases) { fmt in
-                    Text(fmt.displayName).tag(fmt)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 96)
-
-            Picker("Worker", selection: Binding(
-                get: { dm.maxConcurrentDownloads },
-                set: { dm.maxConcurrentDownloads = $0 }
-            )) {
-                ForEach(1...4, id: \.self) { count in
-                    Text("\(count) thread").tag(count)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 98)
-
-            Button("Scegli cartella…") {
-                chooseDestinationFolder(dm: dm)
-            }
-            .buttonStyle(.bordered)
-
-            Button("Apri cartella") {
-                try? FileManager.default.createDirectory(at: dm.destinationURL, withIntermediateDirectories: true)
-                NSWorkspace.shared.open(dm.destinationURL)
-            }
-            .buttonStyle(.bordered)
-
-            Button(dm.isGloballyPaused ? "Riprendi tutti" : "Pausa tutti") {
-                dm.toggleGlobalPause()
-            }
-            .buttonStyle(.bordered)
-            .disabled(dm.activeCount == 0)
-
-            Button("Pulisci completati") {
-                dm.clearCompleted()
-            }
-            .buttonStyle(.bordered)
-            .disabled(!dm.tasks.contains { $0.state.isTerminalCompleted })
+        .navigationSubtitle(subtitle(dm))
+        .onAppear {
+            if dm.activeCount > 0 { tab = .queue }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .toolbar {
+            ToolbarItemGroup(placement: .automatic) {
+                Picker(L10n.text("View"), selection: $tab) {
+                    ForEach(DownloadsTab.allCases) { tab in
+                        Text(tab.title).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+
+                Button {
+                    try? FileManager.default.createDirectory(at: dm.destinationURL, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(dm.destinationURL)
+                } label: {
+                    Label(L10n.text("Open folder"), systemImage: "folder")
+                }
+                .help(dm.destinationURL.path(percentEncoded: false))
+
+                if tab == .queue {
+                    Button {
+                        dm.toggleGlobalPause()
+                    } label: {
+                        Label(
+                            dm.isGloballyPaused ? L10n.text("Resume all") : L10n.text("Pause all"),
+                            systemImage: dm.isGloballyPaused ? "play.fill" : "pause.fill"
+                        )
+                    }
+                    .help(dm.isGloballyPaused ? L10n.text("Resume all") : L10n.text("Pause all"))
+                    .disabled(dm.activeCount == 0)
+
+                    Button {
+                        dm.clearCompleted()
+                    } label: {
+                        Label(L10n.text("Clear completed"), systemImage: "checkmark.circle.badge.xmark")
+                    }
+                    .help(L10n.text("Clear completed"))
+                    .disabled(!dm.tasks.contains { $0.state.isTerminalCompleted })
+                }
+            }
+        }
     }
 
-    private func chooseDestinationFolder(dm: DownloadManager) {
+    @ViewBuilder
+    private func queue(_ dm: DownloadManager) -> some View {
+        if dm.tasks.isEmpty {
+            ContentUnavailableView {
+                Label(L10n.text("No downloads in queue"), systemImage: "arrow.down.circle")
+            } description: {
+                Text(L10n.text("Select a series from the catalog and choose chapters to download from the inspector on the right."))
+            } actions: {
+                Button(L10n.text("Browse catalog")) {
+                    store.selection = .allSources
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        } else {
+            List(dm.tasks) { item in
+                DownloadTaskRow(item: item, store: store)
+            }
+            .listStyle(.inset)
+        }
+    }
+
+    private func subtitle(_ dm: DownloadManager) -> String {
+        switch tab {
+        case .queue:
+            return dm.downloadingCount > 0
+                ? "\(L10n.text("\(dm.downloadingCount) active")) · \(dm.formattedAggregateSpeed)"
+                : L10n.text("Queue idle")
+        case .downloaded:
+            let bytes = dm.localRecords.reduce(Int64(0)) { $0 + $1.fileSizeBytes }
+            return "\(L10n.text("\(dm.localRecords.count) chapters")) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+        }
+    }
+}
+
+struct DownloadFolderButton: View {
+    let manager: DownloadManager
+
+    var body: some View {
+        Button(L10n.text("Choose folder…"), action: chooseFolder)
+    }
+
+    private func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Seleziona cartella"
-        panel.directoryURL = dm.destinationURL
+        panel.prompt = L10n.text("Select folder")
+        panel.directoryURL = manager.destinationURL
         if panel.runModal() == .OK, let url = panel.url {
-            dm.destinationURL = url
+            manager.destinationURL = url
         }
     }
 }
@@ -154,7 +167,7 @@ private struct DownloadTaskRow: View {
                     Text(item.format.displayName)
                     Text("·")
                     if item.totalPages > 0 {
-                        Text("\(item.pagesDone)/\(item.totalPages) pp · \(Int(item.progress * 100))%")
+                        Text(verbatim: "\(L10n.text("\(item.pagesDone)/\(item.totalPages) pages")) · \(Int(item.progress * 100))%")
                             .monospacedDigit()
                     } else {
                         Text(item.state.statusText)
@@ -172,21 +185,21 @@ private struct DownloadTaskRow: View {
             HStack(spacing: 6) {
                 switch item.state {
                 case .downloading, .fetchingPages, .queued:
-                    Button("Pausa") {
+                    Button(L10n.text("Pause")) {
                         dm.pause(taskId: item.id)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
 
                 case .paused:
-                    Button("Riprendi") {
+                    Button(L10n.text("Resume")) {
                         dm.resume(taskId: item.id)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
 
                 case .failed:
-                    Button("Riprova") {
+                    Button(L10n.text("Retry")) {
                         dm.retry(taskId: item.id) { key in
                             try await MainActor.run { try store.runtime(for: key) }
                         }
@@ -215,7 +228,7 @@ private struct DownloadTaskRow: View {
                         .font(.system(size: 11, weight: .semibold))
                 }
                 .buttonStyle(.borderless)
-                .help("Rimuovi dalla coda")
+                .help(L10n.text("Remove from queue"))
             }
         }
         .padding(.vertical, 4)
@@ -232,6 +245,229 @@ private struct DownloadTaskRow: View {
         case .paused: return .secondary
         case .failed: return .red
         default: return .accentColor
+        }
+    }
+}
+
+private struct DownloadedSeries: Identifiable {
+    let title: String
+    let records: [LocalDownloadRecord]
+
+    var id: String { title }
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: records.reduce(0) { $0 + $1.fileSizeBytes }, countStyle: .file)
+    }
+}
+
+private struct DownloadedSeriesView: View {
+    @Bindable var store: YumeStore
+    @State private var path: [String] = []
+    @State private var pendingTrash: [LocalDownloadRecord] = []
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 142, maximum: 175), spacing: 18, alignment: .top)
+    ]
+
+    private var series: [DownloadedSeries] {
+        Dictionary(grouping: store.downloadManager.localRecords, by: \.mangaTitle)
+            .map { DownloadedSeries(title: $0.key, records: ReaderChapterOrdering.sortLocalRecordsForReading($0.value)) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    var body: some View {
+        if store.downloadManager.localRecords.isEmpty {
+            ContentUnavailableView {
+                Label(L10n.text("No downloaded chapters"), systemImage: "checkmark.circle")
+            } description: {
+                Text(L10n.text("Chapters saved as CBZ, PDF, or folders will appear here, ready to read offline."))
+            } actions: {
+                Button(L10n.text("Browse catalog")) {
+                    store.selection = .allSources
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        } else {
+            NavigationStack(path: $path) {
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 20) {
+                        ForEach(series) { item in
+                            NavigationLink(value: item.title) {
+                                seriesCard(item)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu { fileActions(item.records) }
+                        }
+                    }
+                    .padding(20)
+                }
+                .trashConfirmation(for: $pendingTrash, when: path.isEmpty, store: store)
+                .navigationDestination(for: String.self) { title in
+                    if let item = series.first(where: { $0.title == title }) {
+                        chapterList(item)
+                            .trashConfirmation(for: $pendingTrash, when: !path.isEmpty, store: store)
+                    } else {
+                        Color.clear.onAppear { path.removeAll() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func seriesCard(_ item: DownloadedSeries) -> some View {
+        let cover = coverSource(for: item)
+        return VStack(alignment: .leading, spacing: 7) {
+            AuthenticatedCoverImage(
+                urlString: cover.url,
+                sourceKey: cover.sourceKey,
+                title: item.title,
+                store: store,
+                maxPixelSize: 400
+            )
+            .aspectRatio(180.0 / 256.0, contentMode: .fit)
+
+            Text(item.title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+
+            Text(verbatim: "\(L10n.text("\(item.records.count) chapters")) · \(item.formattedSize)")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(7)
+        .contentShape(Rectangle())
+    }
+
+    private func chapterList(_ item: DownloadedSeries) -> some View {
+        List(item.records) { record in
+            DownloadedChapterRow(record: record, store: store)
+                .contextMenu {
+                    Button(L10n.text("Read in Yume")) {
+                        store.openLocalRecordInReader(record)
+                    }
+                    Button(L10n.text("Open with default app")) {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: record.outputPath))
+                    }
+                    Divider()
+                    fileActions([record])
+                }
+        }
+        .listStyle(.inset)
+        .navigationTitle(item.title)
+    }
+
+    @ViewBuilder
+    private func fileActions(_ records: [LocalDownloadRecord]) -> some View {
+        Button(L10n.text("Show in Finder")) {
+            NSWorkspace.shared.activateFileViewerSelecting(records.map { URL(fileURLWithPath: $0.outputPath) })
+        }
+        Divider()
+        Button(L10n.text("Remove from list")) {
+            for record in records {
+                store.downloadManager.removeLocalRecord(id: record.id)
+            }
+        }
+        Button(L10n.text("Move to Trash…"), role: .destructive) {
+            pendingTrash = records
+        }
+    }
+
+    /// Records saved before covers were stored fall back to the library entry of the same series.
+    private func coverSource(for item: DownloadedSeries) -> (url: String, sourceKey: String) {
+        let sourceKey = item.records.first?.sourceKey ?? ""
+        if let url = item.records.lazy.compactMap(\.coverUrl).first {
+            return (url, sourceKey)
+        }
+        let entry = store.library.entries.first { $0.manga.name == item.title && $0.manga.sourceKey == sourceKey }
+        return (entry?.manga.imageUrl ?? "", sourceKey)
+    }
+}
+
+private extension View {
+    /// A dialog only presents from the visible navigation level, so each level gets one gated on the path.
+    func trashConfirmation(for records: Binding<[LocalDownloadRecord]>, when isVisibleLevel: Bool, store: YumeStore) -> some View {
+        confirmationDialog(
+            L10n.text("Move \(records.wrappedValue.count) chapters to the Trash?"),
+            isPresented: Binding(
+                get: { isVisibleLevel && !records.wrappedValue.isEmpty },
+                set: { if !$0 { records.wrappedValue = [] } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(L10n.text("Move to Trash"), role: .destructive) {
+                for record in records.wrappedValue {
+                    store.downloadManager.removeLocalRecord(id: record.id, trashFile: true)
+                }
+                records.wrappedValue = []
+            }
+        }
+    }
+}
+
+private struct DownloadedChapterRow: View {
+    let record: LocalDownloadRecord
+    let store: YumeStore
+
+    var body: some View {
+        let progress = store.readingProgress.progress(for: record.id)
+        HStack(spacing: 12) {
+            Image(systemName: iconName)
+                .font(.system(size: 16))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 24)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(record.chapterName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(progress?.isCompleted == true ? .secondary : .primary)
+
+                HStack(spacing: 6) {
+                    Text(record.sourceName)
+                    Text("·")
+                    Text(record.format.displayName)
+                    Text("·")
+                    Text(L10n.text("\(record.pageCount) pages"))
+                        .monospacedDigit()
+                    Text("·")
+                    Text(record.formattedSize)
+                        .monospacedDigit()
+                    if let progress {
+                        Text("·")
+                        if progress.isCompleted {
+                            Text(L10n.text("Read"))
+                        } else if progress.totalPages > 0 {
+                            Text(L10n.text("Page \(progress.lastPageIndex + 1) of \(progress.totalPages)"))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button(L10n.text("Read now")) {
+                store.openLocalRecordInReader(record)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            store.openLocalRecordInReader(record)
+        }
+    }
+
+    private var iconName: String {
+        switch record.format {
+        case .cbz: "doc.zipper"
+        case .pdf: "doc.richtext"
+        case .folder: "folder"
         }
     }
 }

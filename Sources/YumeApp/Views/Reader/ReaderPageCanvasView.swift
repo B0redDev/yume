@@ -11,7 +11,7 @@ struct ReaderPageCanvasView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                viewModel.backdropColor
+                viewModel.backdrop.color
                     .ignoresSafeArea()
 
                 switch viewModel.layoutMode {
@@ -235,7 +235,7 @@ struct ReaderPageCanvasView: View {
 
     private var webtoonChapterHandoffCard: some View {
         VStack(spacing: 14) {
-            Text("Fine del capitolo")
+            Text(L10n.text("End of chapter"))
                 .font(.caption.weight(.semibold))
                 .textCase(.uppercase)
                 .foregroundStyle(.white.opacity(0.55))
@@ -251,26 +251,26 @@ struct ReaderPageCanvasView: View {
                     Button {
                         viewModel.goToNextChapter()
                     } label: {
-                        Label("Capitolo successivo", systemImage: "arrow.right")
+                        Label(L10n.text("Next chapter"), systemImage: "arrow.right")
                             .font(.system(size: 13, weight: .semibold))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                     }
                     .buttonStyle(.borderedProminent)
 
-                    Button("Torna alla libreria") {
+                    Button(L10n.text("Back to Library")) {
                         viewModel.store.closeReader()
                     }
                     .buttonStyle(.bordered)
                     .tint(.white.opacity(0.25))
                 }
             } else {
-                Text("Hai completato l'ultimo capitolo disponibile.")
+                Text(L10n.text("You've finished the last available chapter."))
                     .font(.system(size: 14))
                     .foregroundStyle(.white.opacity(0.75))
                     .multilineTextAlignment(.center)
 
-                Button("Torna alla libreria") {
+                Button(L10n.text("Back to Library")) {
                     viewModel.store.closeReader()
                 }
                 .buttonStyle(.borderedProminent)
@@ -289,22 +289,8 @@ struct ReaderPageCanvasView: View {
 
     // MARK: - Shared Rendering Helpers
 
-    @ViewBuilder
     private func renderedPageImage(_ image: NSImage) -> some View {
-        Image(nsImage: image)
-            .resizable()
-            .interpolation(.high)
-            .brightness(viewModel.paperTone == .warm ? -0.03 : 0)
-            .overlay {
-                if viewModel.paperTone == .warm {
-                    Rectangle()
-                        .fill(Color(red: 0.96, green: 0.89, blue: 0.74))
-                        .blendMode(.multiply)
-                        .opacity(0.22)
-                        .allowsHitTesting(false)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        ReaderPageImage(image: Image(nsImage: image), paperTone: viewModel.paperTone)
     }
 
     @ViewBuilder
@@ -327,7 +313,7 @@ struct ReaderPageCanvasView: View {
                         .font(.system(size: 28))
                         .foregroundStyle(.white.opacity(0.62))
 
-                    Text("Impossibile caricare la pagina")
+                    Text(L10n.text("Couldn't load page"))
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.85))
 
@@ -338,7 +324,7 @@ struct ReaderPageCanvasView: View {
                             viewModel.retryPage(at: index)
                         }
                     } label: {
-                        Label("Riprova", systemImage: "arrow.clockwise")
+                        Label(L10n.text("Try again"), systemImage: "arrow.clockwise")
                             .font(.system(size: 12.5, weight: .semibold))
                     }
                     .buttonStyle(.borderedProminent)
@@ -351,7 +337,7 @@ struct ReaderPageCanvasView: View {
                         .controlSize(.regular)
                         .tint(.white.opacity(0.75))
 
-                    Text("Caricamento pagina \(index + 1)…")
+                    Text(L10n.text("Loading page \(index + 1)…"))
                         .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.5))
                 }

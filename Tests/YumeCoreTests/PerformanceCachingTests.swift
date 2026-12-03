@@ -227,7 +227,7 @@ final class PerformanceCachingTests: XCTestCase {
         XCTAssertEqual(dm.recordForChapter(sourceKey: "src", chapterUrl: "ch1")?.chapterName, "Capitolo 1")
         XCTAssertEqual(dm.downloadedCount(sourceKey: "src", mangaTitle: "Altro"), 0)
 
-        dm.removeLocalRecord(id: "src::ch1", deleteFromDisk: false)
+        dm.removeLocalRecord(id: "src::ch1")
         dm.flushSync()
         XCTAssertEqual(dm.downloadedCount(sourceKey: "src", mangaTitle: "Berserk"), 0)
         XCTAssertNil(dm.recordForChapter(sourceKey: "src", chapterUrl: "ch1"))

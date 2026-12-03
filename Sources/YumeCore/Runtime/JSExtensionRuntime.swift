@@ -9,11 +9,11 @@ public enum JSExtensionError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .evaluationFailed(let source, let detail):
-            return "Errore runtime in \(source): \(detail)"
+            return L10n.text("Runtime error in \(source): \(detail)")
         case .missingResult(let source, let method):
-            return "\(source) non ha restituito un risultato valido per \(method)."
+            return L10n.text("\(source) did not return a valid result for \(method).")
         case .httpFailed(let url, let detail):
-            return "Richiesta fallita (\(url)): \(detail)"
+            return L10n.text("Request failed (\(url)): \(detail)")
         }
     }
 }
@@ -57,7 +57,7 @@ public final class JSExtensionRuntime: @unchecked Sendable {
             let ctx = JSContext()!
             var lastException: String?
             ctx.exceptionHandler = { _, val in
-                lastException = val?.toString() ?? "Errore JS sconosciuto"
+                lastException = val?.toString() ?? L10n.text("Unknown JavaScript error")
             }
 
             domBridge.register(in: ctx)
@@ -206,14 +206,15 @@ public final class JSExtensionRuntime: @unchecked Sendable {
     }
 
     private func registerHTTPBridge(in ctx: JSContext) {
-        let dispatchHttp: @convention(block) (Int, String, String, String, String) -> Void = { [weak self] reqId, method, urlStr, headersJson, bodyJson in
+        let dispatchHttp: @convention(block) (Int, String, String, String, String, String) -> Void = { [weak self] reqId, method, urlStr, headersJson, bodyJson, renderOptionsJson in
             guard let self else { return }
             self.performHTTPRequest(
                 reqId: reqId,
                 method: method,
                 urlString: urlStr,
                 headersJson: headersJson,
-                bodyJson: bodyJson
+                bodyJson: bodyJson,
+                renderOptionsJson: renderOptionsJson
             )
         }
 
@@ -245,7 +246,7 @@ public final class JSExtensionRuntime: @unchecked Sendable {
             constructor(reqcopyWith) {
                 this.reqcopyWith = reqcopyWith || {};
             }
-            _send(method, url, headers, body) {
+            _send(method, url, headers, body, renderOptions = null) {
                 return new Promise((resolve, reject) => {
                     const reqId = ++globalThis.__yumeHttpSeq;
                     globalThis.__yumeHttpPending[reqId] = { resolve, reject };
@@ -253,11 +254,12 @@ public final class JSExtensionRuntime: @unchecked Sendable {
                     try { hJson = JSON.stringify(headers || {}); } catch (_) {}
                     let bJson = "null";
                     try { bJson = body === undefined ? "null" : JSON.stringify(body); } catch (_) {}
-                    __yume_http_dispatch(reqId, method, String(url || ''), hJson, bJson);
+                    __yume_http_dispatch(reqId, method, String(url || ''), hJson, bJson, JSON.stringify(renderOptions));
                 });
             }
             head(url, headers) { return this._send('HEAD', url, headers, null); }
             get(url, headers) { return this._send('GET', url, headers, null); }
+            getRendered(url, options) { return this._send('GET', url, null, null, options ?? {}); }
             post(url, headers, body) { return this._send('POST', url, headers, body); }
             put(url, headers, body) { return this._send('PUT', url, headers, body); }
             delete(url, headers, body) { return this._send('DELETE', url, headers, body); }
@@ -271,7 +273,8 @@ public final class JSExtensionRuntime: @unchecked Sendable {
         method: String,
         urlString: String,
         headersJson: String,
-        bodyJson: String
+        bodyJson: String,
+        renderOptionsJson: String
     ) {
         let resolvedURL: URL?
         if let direct = URL(string: urlString), direct.scheme != nil {
@@ -283,7 +286,7 @@ public final class JSExtensionRuntime: @unchecked Sendable {
         }
 
         guard let url = resolvedURL else {
-            resolveJSHTTPRejection(reqId: reqId, message: "URL non valido: \(urlString)")
+            resolveJSHTTPRejection(reqId: reqId, message: L10n.text("Invalid URL: \(urlString)"))
             return
         }
 
@@ -325,7 +328,7 @@ public final class JSExtensionRuntime: @unchecked Sendable {
             }
         }
 
-        session.dataTask(with: request) { [weak self] data, response, error in
+        let complete: @Sendable (Data?, URLResponse?, Error?) -> Void = { [weak self, appliedHeaders] data, response, error in
             guard let self else { return }
             if let error {
                 self.resolveJSHTTPRejection(reqId: reqId, message: error.localizedDescription)
@@ -366,7 +369,7 @@ public final class JSExtensionRuntime: @unchecked Sendable {
 
             guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
                   let jsonText = String(data: jsonData, encoding: .utf8) else {
-                self.resolveJSHTTPRejection(reqId: reqId, message: "Impossibile serializzare la risposta HTTP.")
+                self.resolveJSHTTPRejection(reqId: reqId, message: L10n.text("Could not encode the HTTP response."))
                 return
             }
 
@@ -375,7 +378,26 @@ public final class JSExtensionRuntime: @unchecked Sendable {
                 let fn = ctx.objectForKeyedSubscript("__yume_resolveHttp")
                 fn?.call(withArguments: [reqId, jsonText])
             }
-        }.resume()
+        }
+
+        if renderOptionsJson != "null" {
+            guard method == "GET", let host = URL(string: installedExtension.baseUrl)?.host,
+                  RenderedWebPage.allows(url, host: host),
+                  let options = try? JSONDecoder().decode(RenderedWebPage.Selection.self, from: Data(renderOptionsJson.utf8)) else {
+                resolveJSHTTPRejection(reqId: reqId, message: L10n.text("Rendered requests require valid selectors and an HTTPS URL on the source’s host."))
+                return
+            }
+            Task { @MainActor [request] in
+                do {
+                    let (data, response) = try await RenderedWebPage(host: host, selection: options).load(request)
+                    complete(data, response, nil)
+                } catch {
+                    complete(nil, nil, error)
+                }
+            }
+        } else {
+            session.dataTask(with: request, completionHandler: complete).resume()
+        }
     }
 
     private func resolveJSHTTPRejection(reqId: Int, message: String) {
@@ -414,7 +436,7 @@ public final class JSExtensionRuntime: @unchecked Sendable {
                         let jsonStr = entry?.objectForKeyedSubscript("json")?.toString() ?? "null"
                         cont.resume(returning: jsonStr)
                     } else {
-                        let errMsg = entry?.objectForKeyedSubscript("error")?.toString() ?? "Errore JS sconosciuto"
+                        let errMsg = entry?.objectForKeyedSubscript("error")?.toString() ?? L10n.text("Unknown JavaScript error")
                         cont.resume(throwing: JSExtensionError.evaluationFailed(source: self.installedExtension.name, detail: errMsg))
                     }
                 }
@@ -426,7 +448,7 @@ public final class JSExtensionRuntime: @unchecked Sendable {
                 }
                 let invoker = ctx.objectForKeyedSubscript("__yumeInvokeAsync")
                 guard let tokenVal = invoker?.call(withArguments: [callExpression]) else {
-                    continuation.resume(throwing: JSExtensionError.evaluationFailed(source: self.installedExtension.name, detail: syncError ?? "Chiamata non valida"))
+                    continuation.resume(throwing: JSExtensionError.evaluationFailed(source: self.installedExtension.name, detail: syncError ?? L10n.text("Invalid extension call")))
                     return
                 }
                 if let syncError {
@@ -442,7 +464,7 @@ public final class JSExtensionRuntime: @unchecked Sendable {
                     if ok {
                         continuation.resume(returning: entry.objectForKeyedSubscript("json")?.toString() ?? "null")
                     } else {
-                        let errMsg = entry.objectForKeyedSubscript("error")?.toString() ?? "Errore JS sconosciuto"
+                        let errMsg = entry.objectForKeyedSubscript("error")?.toString() ?? L10n.text("Unknown JavaScript error")
                         continuation.resume(throwing: JSExtensionError.evaluationFailed(source: self.installedExtension.name, detail: errMsg))
                     }
                 } else {
@@ -535,7 +557,7 @@ public final class JSExtensionRuntime: @unchecked Sendable {
         var chapters: [ChapterInfo] = []
         if let rawChs = (dict["chapters"] as? [[String: Any]]) ?? (dict["episodes"] as? [[String: Any]]) {
             for ch in rawChs {
-                let chName = (ch["name"] as? String) ?? "Capitolo"
+                let chName = (ch["name"] as? String) ?? L10n.text("Chapter")
                 let chUrl = (ch["url"] as? String) ?? ""
                 guard !chUrl.isEmpty else { continue }
                 let dateUpload = ch["dateUpload"].map { String(describing: $0) }

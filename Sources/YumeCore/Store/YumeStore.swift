@@ -2,10 +2,9 @@ import Foundation
 import Observation
 
 public enum SidebarSelection: Hashable, Sendable {
-    case library
+    case library(LibraryFilter)
     case allSources
     case downloads
-    case downloaded
     case extensions
     case source(String)
 }
@@ -15,6 +14,13 @@ public enum BrowseMode: String, CaseIterable, Identifiable, Sendable {
     case latest = "Recenti"
 
     public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .popular: return L10n.text("Popular")
+        case .latest: return L10n.text("Latest")
+        }
+    }
 }
 
 public enum LanguageFilter: String, CaseIterable, Identifiable, Sendable {
@@ -23,6 +29,10 @@ public enum LanguageFilter: String, CaseIterable, Identifiable, Sendable {
     case en = "EN"
 
     public var id: String { rawValue }
+
+    public var displayName: String {
+        self == .all ? L10n.text("All languages") : rawValue
+    }
 
     public func matches(_ lang: String) -> Bool {
         let lower = lang.lowercased()
@@ -43,11 +53,10 @@ public final class YumeStore {
     public let library: LibraryStore
 
     // Navigation & Filters
-    public var selection: SidebarSelection = .library
+    public var selection: SidebarSelection = .library(.all)
     public var browseMode: BrowseMode = .popular
     public var languageFilter: LanguageFilter = .all
     public var searchQuery: String = ""
-    public var libraryFilter: LibraryFilter = .all
     public var librarySearchQuery: String = ""
     public var extensionSearchQuery: String = ""
     public var extensionLanguageFilter: LanguageFilter = .all
@@ -74,6 +83,12 @@ public final class YumeStore {
     public var selectedDetail: MangaDetail?
     public var isLoadingDetail: Bool = false
     public var detailError: String?
+    /// Set when the selected series is offered by several sources (catalog) or has linked sources (library).
+    public private(set) var selectedGroup: MangaGroup?
+    public private(set) var migratingEntryId: String?
+    public private(set) var searchingSourcesForEntryId: String?
+    private var didPickSource = false
+    private var groupTask: Task<Void, Never>?
 
     // Active Cinema Reader Session
     public var activeReaderSession: ReaderSession?
@@ -83,6 +98,8 @@ public final class YumeStore {
     private var runtimeCache: [String: JSExtensionRuntime] = [:]
     private var headerCache: [String: (headers: [String: String], baseUrl: String, fetchedAt: Date)] = [:]
     private var detailCache: [String: MangaDetail] = [:]
+    private var detailFetches: [String: Task<MangaDetail, Error>] = [:]
+    private var catalogLoadID: UUID?
     private var catalogTask: Task<Void, Never>?
     private var detailTask: Task<Void, Never>?
     private var hasStarted = false
@@ -101,7 +118,7 @@ public final class YumeStore {
         self.library = library ?? LibraryStore()
         self.metadataCache = metadataCache ?? MetadataDiskCache()
         self.repositories = repositoryService.loadRepositories()
-        self.installedExtensions = repositoryService.upgradeBuiltInExtensionsIfNeeded()
+        self.installedExtensions = repositoryService.loadInstalledExtensions()
         recomputeUpdatesAvailable()
     }
 
@@ -124,19 +141,31 @@ public final class YumeStore {
         }
     }
 
+    /// "All sources" merges the same series across sources (and languages, when all are shown);
+    /// a single source lists its titles as they are.
+    public var catalogGroups: [MangaGroup] {
+        let items = filteredCatalogItems
+        guard case .allSources = selection else { return items.map { MangaGroup(members: [$0]) } }
+        return MangaMatching.group(items, preferredLanguage: preferredSourceLanguage)
+    }
+
     public private(set) var updatesAvailable: [String: RemoteExtensionManifest] = [:]
 
     private func recomputeUpdatesAvailable() {
         var map: [String: RemoteExtensionManifest] = [:]
         let remoteByKey = Dictionary(grouping: remoteCatalog, by: \.uniqueKey)
+        let libraryURL = ExtensionRepository.yumeLibrary.url
         for ext in installedExtensions {
-            if let candidates = remoteByKey[ext.uniqueKey] {
-                for cand in candidates {
-                    if compareSemanticVersions(cand.version, ext.version) == .orderedDescending {
-                        map[ext.uniqueKey] = cand
-                        break
-                    }
+            for candidate in remoteByKey[ext.uniqueKey] ?? [] {
+                let version = compareSemanticVersions(candidate.version, ext.version)
+                if ext.repoURL == "builtin://yume" {
+                    guard candidate.repoURL == libraryURL, version != .orderedAscending else { continue }
+                } else {
+                    guard version == .orderedDescending,
+                          ext.repoURL != libraryURL || candidate.repoURL == libraryURL else { continue }
                 }
+                map[ext.uniqueKey] = candidate
+                break
             }
         }
         updatesAvailable = map
@@ -147,7 +176,8 @@ public final class YumeStore {
     }
 
     public var filteredLibraryEntries: [LibraryEntry] {
-        library.filteredEntries(filter: libraryFilter, query: librarySearchQuery)
+        guard case .library(let filter) = selection else { return [] }
+        return library.filteredEntries(filter: filter, query: librarySearchQuery)
     }
 
     public var resumeLibraryEntries: [LibraryEntry] {
@@ -156,16 +186,16 @@ public final class YumeStore {
 
     public var currentSourceTitle: String {
         switch selection {
-        case .library: return "Libreria"
-        case .allSources: return "Tutte le fonti"
-        case .downloads: return "In download"
-        case .downloaded: return "Scaricati"
-        case .extensions: return "Estensioni"
+        case .library(let filter):
+            return filter == .all ? L10n.text("All manga") : filter.displayName
+        case .allSources: return L10n.text("All sources")
+        case .downloads: return L10n.text("Downloads")
+        case .extensions: return L10n.text("Extensions")
         case .source(let key):
             if let ext = installedExtensions.first(where: { $0.uniqueKey == key }) {
                 return "\(ext.name) (\(ext.displayLang))"
             }
-            return "Fonte"
+            return L10n.text("Source")
         }
     }
 
@@ -192,9 +222,11 @@ public final class YumeStore {
         switch selection {
         case .allSources, .source:
             await reloadCatalog()
-        case .library, .downloads, .downloaded, .extensions:
+        case .library, .downloads, .extensions:
             break
         }
+
+        await refreshLibraryChapterCounts()
     }
 
     public func syncRepositories() async {
@@ -202,7 +234,9 @@ public final class YumeStore {
         repoSyncError = nil
         defer { isSyncingRepos = false }
 
-        var aggregated: [RemoteExtensionManifest] = BuiltInExtensions.all.map(\.manifest)
+        var aggregated: [RemoteExtensionManifest] = []
+        let libraryURL = ExtensionRepository.yumeLibrary.url
+        var libraryFailed = false
         var updatedRepos = repositories
         var errors: [String] = []
         let service = self.repositoryService
@@ -236,15 +270,23 @@ public final class YumeStore {
                 updatedRepos[idx].extensionCount = manifests.count
                 aggregated.append(contentsOf: manifests)
             case .failure(let error):
+                libraryFailed = libraryFailed || updatedRepos[idx].url == libraryURL
                 errors.append("\(updatedRepos[idx].name): \(error.localizedDescription)")
             }
         }
 
-        // Deduplicate by uniqueKey, keeping highest version
+        // Prefer maintained library sources, then the newest community version.
         var bestByKey: [String: RemoteExtensionManifest] = [:]
         for item in aggregated {
             if let existing = bestByKey[item.uniqueKey] {
-                if compareSemanticVersions(item.version, existing.version) == .orderedDescending {
+                let isLibrary = item.repoURL == libraryURL
+                let existingIsLibrary = existing.repoURL == libraryURL
+                let preferred = if isLibrary != existingIsLibrary {
+                    isLibrary
+                } else {
+                    compareSemanticVersions(item.version, existing.version) == .orderedDescending
+                }
+                if preferred {
                     bestByKey[item.uniqueKey] = item
                 }
             } else {
@@ -263,15 +305,19 @@ public final class YumeStore {
         repositoryService.saveRepositories(updatedRepos)
         recomputeUpdatesAvailable()
 
-        if aggregated.isEmpty && !errors.isEmpty {
+        if (libraryFailed || aggregated.isEmpty) && !errors.isEmpty {
             repoSyncError = errors.joined(separator: "\n")
+        }
+
+        for ext in installedExtensions where ext.repoURL == "builtin://yume" {
+            await updateExtension(uniqueKey: ext.uniqueKey)
         }
     }
 
     public func addRepository(urlString: String) async {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !repositories.contains(where: { $0.url == trimmed }) else { return }
-        let host = URL(string: trimmed)?.host ?? "Repository"
+        let host = URL(string: trimmed)?.host ?? L10n.text("Catalog")
         let label = trimmed.contains("github") ? (URL(string: trimmed)?.pathComponents.dropFirst().first ?? host) : host
         let repo = ExtensionRepository(name: String(label), url: trimmed)
         repositories.append(repo)
@@ -300,7 +346,7 @@ public final class YumeStore {
             recomputeUpdatesAvailable()
             return installed
         } catch {
-            extensionActionError = "Installazione di \(manifest.name) fallita: \(error.localizedDescription)"
+            extensionActionError = L10n.text("Could not install \(manifest.name): \(error.localizedDescription)")
             throw error
         }
     }
@@ -383,7 +429,7 @@ public final class YumeStore {
             targets = installedExtensions.filter { $0.uniqueKey == key }
         case .allSources:
             targets = installedExtensions.filter { languageFilter.matches($0.lang) }
-        case .library, .downloads, .downloaded, .extensions:
+        case .library, .downloads, .extensions:
             return
         }
 
@@ -394,6 +440,8 @@ public final class YumeStore {
             return
         }
 
+        let loadID = UUID()
+        catalogLoadID = loadID
         isLoadingCatalog = true
         catalogError = nil
         if !append {
@@ -440,7 +488,12 @@ public final class YumeStore {
             }
         }
 
-        if Task.isCancelled { return }
+        // A newer load (a reload during "load more") owns the list and the loading flag.
+        guard catalogLoadID == loadID else { return }
+        if Task.isCancelled {
+            isLoadingCatalog = false
+            return
+        }
 
         if append {
             var seen = Set(catalogItems.map(\.id))
@@ -469,6 +522,9 @@ public final class YumeStore {
     public func clearSelection() {
         detailTask?.cancel()
         detailTask = nil
+        groupTask?.cancel()
+        groupTask = nil
+        selectedGroup = nil
         selectedManga = nil
         selectedDetail = nil
         isLoadingDetail = false
@@ -476,7 +532,104 @@ public final class YumeStore {
     }
 
     public func selectManga(_ manga: MangaSummary) {
+        groupTask?.cancel()
+        selectedGroup = nil
+        showManga(manga)
+    }
+
+    /// Shows the group's first source, then loads every member's chapters. With `pickBestSource`,
+    /// it switches to the best one unless the user picked a source meanwhile.
+    public func selectGroup(_ group: MangaGroup, pickBestSource: Bool = true) {
+        guard group.isMerged else {
+            selectManga(group.primary)
+            return
+        }
+        groupTask?.cancel()
+        selectedGroup = group
+        didPickSource = false
+        showManga(group.primary)
+        if let entry = group.members.lazy.compactMap({ self.library.entry(for: $0.id) }).first {
+            library.link(group.members, to: entry.id)
+        }
+        let primaryLoad = detailTask
+        groupTask = Task { [weak self] in
+            await self?.loadChapterCounts(of: group, waitingFor: primaryLoad, pickBestSource: pickBestSource)
+        }
+    }
+
+    public func selectLibraryEntry(_ entry: LibraryEntry) {
+        selectGroup(entry.group, pickBestSource: false)
+    }
+
+    /// Switches the inspector to another member of the selected group.
+    public func switchSource(to manga: MangaSummary) {
+        didPickSource = true
+        showManga(manga)
+    }
+
+    /// Chapters known for a source, once its detail has been loaded.
+    public func chapterCount(for mangaId: String) -> Int? {
+        detailCache[mangaId]?.chapters.count
+    }
+
+    /// When every language is shown, the app language's sources come first.
+    public var preferredSourceLanguage: String? {
+        guard languageFilter == .all else { return nil }
+        return Locale.preferredLanguages.first.flatMap { Locale(identifier: $0).language.languageCode?.identifier }
+    }
+
+    private func loadChapterCounts(of group: MangaGroup, waitingFor primaryLoad: Task<Void, Never>?, pickBestSource: Bool) async {
+        await withDiscardingTaskGroup { tasks in
+            for member in group.members.dropFirst() {
+                tasks.addTask { [weak self] in
+                    _ = await self?.detail(for: member, allowStale: true)
+                }
+            }
+        }
+        await primaryLoad?.value
+        guard pickBestSource, !Task.isCancelled, !didPickSource, selectedGroup?.id == group.id,
+              let best = bestSource(in: group), best.id != selectedManga?.id else { return }
+        showManga(best)
+    }
+
+    /// Among sources with chapters: the preferred language first, then the most chapters.
+    private func bestSource(in group: MangaGroup) -> MangaSummary? {
+        let language = (preferredSourceLanguage ?? group.primary.sourceLang).lowercased()
+        let withChapters = group.members.filter { (chapterCount(for: $0.id) ?? 0) > 0 }
+        let inLanguage = withChapters.filter { $0.sourceLang.lowercased() == language }
+        return (inLanguage.isEmpty ? withChapters : inLanguage)
+            .max { (chapterCount(for: $0.id) ?? 0) < (chapterCount(for: $1.id) ?? 0) }
+    }
+
+    /// Memory cache, then disk cache, then the source.
+    private func detail(for manga: MangaSummary, allowStale: Bool) async -> MangaDetail? {
+        if let cached = detailCache[manga.id] { return cached }
+        if let disk = await metadataCache.loadDetail(for: manga.id), allowStale || !disk.isStale {
+            detailCache[manga.id] = disk.detail
+            return disk.detail
+        }
+        return try? await fetchFromSource(manga)
+    }
+
+    /// One request per manga at a time: concurrent callers share it instead of fetching twice.
+    private func fetchFromSource(_ manga: MangaSummary) async throws -> MangaDetail {
+        if let running = detailFetches[manga.id] {
+            return try await running.value
+        }
+        let fetch = Task { () async throws -> MangaDetail in
+            let detail = try await self.runtime(for: manga.sourceKey).getDetail(url: manga.link)
+            self.detailCache[manga.id] = detail
+            await self.metadataCache.saveDetail(detail, for: manga.id)
+            return detail
+        }
+        detailFetches[manga.id] = fetch
+        defer { detailFetches[manga.id] = nil }
+        return try await fetch.value
+    }
+
+    private func showManga(_ manga: MangaSummary) {
         selectedManga = manga
+        library.markChaptersSeen(for: manga.id)
         detailError = nil
 
         if let cached = detailCache[manga.id] {
@@ -519,11 +672,8 @@ public final class YumeStore {
         }
 
         do {
-            let rt = try runtime(for: manga.sourceKey)
-            let detail = try await rt.getDetail(url: manga.link)
+            let detail = try await fetchFromSource(manga)
             if Task.isCancelled { return }
-            detailCache[manga.id] = detail
-            await metadataCache.saveDetail(detail, for: manga.id)
             syncLibraryMetadataIfSaved(manga: manga, detail: detail)
             if selectedManga?.id == manga.id {
                 selectedDetail = detail
@@ -552,7 +702,8 @@ public final class YumeStore {
             status: detail.status == .unknown ? manga.status : detail.status,
             genres: detail.genres.isEmpty ? manga.genres : detail.genres
         )
-        library.updateMetadata(for: enriched, chapterCount: detail.chapters.count)
+        let isOnScreen = selectedManga?.id == manga.id || activeReaderSession?.seriesKey == manga.id
+        library.updateMetadata(for: enriched, chapterCount: detail.chapters.count, markSeen: isOnScreen)
     }
 
     public func handleSelectionChange(_ newValue: SidebarSelection) {
@@ -561,7 +712,7 @@ public final class YumeStore {
         switch newValue {
         case .allSources, .source:
             Task { await reloadCatalog() }
-        case .library, .downloads, .downloaded, .extensions:
+        case .library, .downloads, .extensions:
             break
         }
     }
@@ -587,7 +738,11 @@ public final class YumeStore {
         catalogItems = alternatives + sameSource
 
         if let firstAlt = alternatives.first {
-            selectManga(firstAlt)
+            if let group = catalogGroups.first(where: { $0.contains(mangaId: firstAlt.id) }) {
+                selectGroup(group)
+            } else {
+                selectManga(firstAlt)
+            }
         }
 
         Task { @MainActor [weak self] in
@@ -606,6 +761,116 @@ public final class YumeStore {
             guard let self else { throw JSExtensionError.missingResult(source: sourceKey, method: "runtime") }
             return try await MainActor.run { try self.runtime(for: sourceKey) }
         }
+    }
+
+    /// Timestamps follow reading order so the furthest chapter marked becomes the series' latest progress.
+    /// Steps are whole seconds ending now: progress is saved as ISO 8601, which drops fractions.
+    public func markChapters(_ chapters: [ChapterInfo], read: Bool, for manga: MangaSummary) {
+        let entries = chapters.map {
+            ReaderChapterEntry(
+                sourceKey: manga.sourceKey,
+                sourceName: manga.sourceName,
+                chapterName: $0.name,
+                chapterUrl: $0.url,
+                chapterNumber: $0.chapterNumber
+            )
+        }
+        let start = Date().addingTimeInterval(-Double(entries.count))
+        for (offset, entry) in ReaderChapterOrdering.normalizeReadingOrder(entries).enumerated() {
+            readingProgress.setCompleted(
+                read,
+                chapterId: entry.id,
+                seriesKey: manga.id,
+                chapterName: entry.chapterName,
+                at: start.addingTimeInterval(Double(offset + 1))
+            )
+        }
+    }
+
+    /// Refreshes chapter counts of saved series so the library can badge new chapters.
+    public func refreshLibraryChapterCounts() async {
+        let mangas = library.entries.map(\.manga)
+        await withTaskGroup(of: Void.self) { group in
+            for (index, manga) in mangas.enumerated() {
+                if index >= 3 { await group.next() }
+                group.addTask { [weak self] in
+                    await self?.refreshChapterCount(for: manga)
+                }
+            }
+        }
+    }
+
+    private func refreshChapterCount(for manga: MangaSummary) async {
+        if let detail = await detail(for: manga, allowStale: false) {
+            syncLibraryMetadataIfSaved(manga: manga, detail: detail)
+        }
+    }
+
+    /// Makes `target` the library entry's main source and carries reading progress over by chapter number.
+    /// Nothing changes when it throws.
+    public func migrateLibraryEntry(_ entryId: String, to target: MangaSummary) async throws(SourceMigrationError) {
+        guard migratingEntryId == nil, let entry = library.entry(for: entryId) else { return }
+        migratingEntryId = entryId
+        defer { migratingEntryId = nil }
+
+        guard let targetDetail = await detail(for: target, allowStale: true) else {
+            throw .chaptersUnavailable(sourceName: target.sourceName)
+        }
+        guard !targetDetail.chapters.isEmpty else {
+            throw .noChapters(sourceName: target.sourceName)
+        }
+        let oldChapters = await detail(for: entry.manga, allowStale: true)?.chapters ?? []
+        let oldNumbers = Dictionary(
+            oldChapters.compactMap { chapter in chapter.chapterNumber.map { ("\(entry.manga.sourceKey)::\(chapter.url)", $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let targetByNumber = Dictionary(
+            targetDetail.chapters.compactMap { chapter in chapter.chapterNumber.map { ($0, chapter) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        for record in readingProgress.progressByChapterId.values where record.seriesKey == entry.id {
+            guard let number = oldNumbers[record.chapterId] ?? ChapterInfo.parseChapterNumber(from: record.chapterName),
+                  let chapter = targetByNumber[number] else { continue }
+            readingProgress.copyProgress(
+                record,
+                toChapterId: "\(target.sourceKey)::\(chapter.url)",
+                seriesKey: target.id,
+                chapterName: chapter.name
+            )
+        }
+        library.migrate(entryId: entry.id, to: target, chapterCount: targetDetail.chapters.count)
+    }
+
+    /// Searches the other installed sources for the entry's title and links exact matches.
+    @discardableResult
+    public func findOtherSources(for entryId: String) async -> Int {
+        guard searchingSourcesForEntryId == nil, let entry = library.entry(for: entryId) else { return 0 }
+        searchingSourcesForEntryId = entryId
+        defer { searchingSourcesForEntryId = nil }
+
+        let others = installedExtensions.filter { $0.uniqueKey != entry.manga.sourceKey }
+        let found = await withTaskGroup(of: MangaSummary?.self) { tasks in
+            for ext in others {
+                tasks.addTask { [weak self] in
+                    guard let self,
+                          let rt = try? await MainActor.run(body: { try self.runtime(for: ext.uniqueKey) }),
+                          let page = try? await rt.search(query: entry.manga.name, page: 1) else { return nil }
+                    return page.list.first { MangaMatching.isSameSeries(entry.manga, $0) }
+                }
+            }
+            var matches: [MangaSummary] = []
+            for await match in tasks {
+                if let match { matches.append(match) }
+            }
+            return matches
+        }
+
+        library.link(found, to: entryId)
+        if let updated = library.entry(for: entryId), selectedManga.map({ updated.group.contains(mangaId: $0.id) }) == true {
+            selectedGroup = updated.group.isMerged ? updated.group : nil
+        }
+        return found.count
     }
 
     // MARK: - Chapter Reader
@@ -631,6 +896,7 @@ public final class YumeStore {
         let ordered = ReaderChapterOrdering.normalizeReadingOrder(entries)
         let activeIndex = ordered.firstIndex(where: { $0.chapterUrl == chapter.url }) ?? 0
         library.markReadActivity(for: manga.id)
+        library.markChaptersSeen(for: manga.id)
         activeReaderSession = ReaderSession(
             seriesTitle: manga.name,
             seriesKey: manga.id,
@@ -666,10 +932,7 @@ public final class YumeStore {
         }
 
         do {
-            let rt = try runtime(for: manga.sourceKey)
-            let detail = try await rt.getDetail(url: manga.link)
-            detailCache[manga.id] = detail
-            await metadataCache.saveDetail(detail, for: manga.id)
+            let detail = try await fetchFromSource(manga)
             syncLibraryMetadataIfSaved(manga: manga, detail: detail)
             if selectedManga?.id == manga.id {
                 selectedDetail = detail

@@ -13,15 +13,15 @@ public enum ChapterReaderError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .fileNotFound(let path):
-            return "File del capitolo non trovato: \(path)."
+            return L10n.text("Chapter file not found: \(path).")
         case .invalidArchive(let detail):
-            return "Archivio CBZ non valido o danneggiato (\(detail))."
+            return L10n.text("Invalid or damaged CBZ archive (\(detail)).")
         case .unsupportedCompression(let method):
-            return "Metodo di compressione non supportato (ZIP \(method))."
+            return L10n.text("Unsupported compression method (ZIP \(Int(method))).")
         case .decompressionFailed:
-            return "Impossibile decomprimere una pagina dall'archivio."
+            return L10n.text("Could not decompress a page from the archive.")
         case .noReadablePages:
-            return "Questo capitolo non contiene pagine leggibili."
+            return L10n.text("This chapter contains no readable pages.")
         }
     }
 }
@@ -71,7 +71,7 @@ public enum CBZReader {
         }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard data.count >= 22 else {
-            throw ChapterReaderError.invalidArchive("file troppo piccolo")
+            throw ChapterReaderError.invalidArchive(L10n.text("file too small"))
         }
 
         let eocdOffset = try findEndOfCentralDirectory(in: data)
@@ -82,7 +82,7 @@ public enum CBZReader {
         guard centralDirOffset >= 0,
               centralDirSize >= 0,
               centralDirOffset + centralDirSize <= eocdOffset else {
-            throw ChapterReaderError.invalidArchive("indice centrale non valido")
+            throw ChapterReaderError.invalidArchive(L10n.text("invalid central directory"))
         }
 
         var descriptors: [CBZEntryDescriptor] = []
@@ -94,7 +94,7 @@ public enum CBZReader {
             guard cursor + 46 <= limit else { break }
             let sig = data.readUInt32LE(at: cursor)
             guard sig == centralDirSignature else {
-                throw ChapterReaderError.invalidArchive("voce centrale non riconosciuta")
+                throw ChapterReaderError.invalidArchive(L10n.text("unrecognized central directory entry"))
             }
 
             let method = data.readUInt16LE(at: cursor + 10)
@@ -109,7 +109,7 @@ public enum CBZReader {
             let nameEnd = nameStart + nameLen
             let nextCursor = nameEnd + extraLen + commentLen
             guard nextCursor <= limit else {
-                throw ChapterReaderError.invalidArchive("voce centrale troncata")
+                throw ChapterReaderError.invalidArchive(L10n.text("truncated central directory entry"))
             }
 
             let nameData = data[nameStart..<nameEnd]
@@ -142,10 +142,10 @@ public enum CBZReader {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let offset = entry.localHeaderOffset
         guard offset >= 0, offset + 30 <= data.count else {
-            throw ChapterReaderError.invalidArchive("intestazione locale fuori intervallo")
+            throw ChapterReaderError.invalidArchive(L10n.text("local header out of bounds"))
         }
         guard data.readUInt32LE(at: offset) == localHeaderSignature else {
-            throw ChapterReaderError.invalidArchive("firma intestazione locale non valida")
+            throw ChapterReaderError.invalidArchive(L10n.text("invalid local header signature"))
         }
 
         let localNameLen = Int(data.readUInt16LE(at: offset + 26))
@@ -154,7 +154,7 @@ public enum CBZReader {
         let payloadEnd = payloadStart + entry.compressedSize
 
         guard payloadStart >= 0, payloadEnd <= data.count, payloadStart <= payloadEnd else {
-            throw ChapterReaderError.invalidArchive("dati compressi fuori intervallo")
+            throw ChapterReaderError.invalidArchive(L10n.text("compressed data out of bounds"))
         }
 
         let payload = data[payloadStart..<payloadEnd]
@@ -172,7 +172,7 @@ public enum CBZReader {
         let minOffset = max(0, data.count - 65_557)
         let start = data.count - 22
         guard start >= minOffset else {
-            throw ChapterReaderError.invalidArchive("firma di fine archivio assente")
+            throw ChapterReaderError.invalidArchive(L10n.text("missing end-of-archive signature"))
         }
 
         for pos in stride(from: start, through: minOffset, by: -1) {
@@ -185,7 +185,7 @@ public enum CBZReader {
                 }
             }
         }
-        throw ChapterReaderError.invalidArchive("firma di fine archivio non trovata")
+        throw ChapterReaderError.invalidArchive(L10n.text("missing end-of-archive signature"))
     }
 
     private static func shouldIncludeImageEntry(named name: String) -> Bool {

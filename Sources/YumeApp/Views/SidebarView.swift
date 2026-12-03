@@ -6,27 +6,21 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: $store.selection) {
-            Section("Libreria") {
-                NavigationLink(value: SidebarSelection.library) {
-                    Label {
-                        HStack {
-                            Text("I miei manga")
-                            Spacer()
-                            if !store.library.entries.isEmpty {
-                                Text("\(store.library.entries.count)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    } icon: {
-                        Image(systemName: "books.vertical")
-                    }
+            Section(L10n.text("Library")) {
+                row(.library(.all), title: L10n.text("All manga"), icon: "books.vertical", count: store.library.entries.count)
+                ForEach(LibraryCategory.allCases) { category in
+                    row(
+                        .library(LibraryFilter(category)),
+                        title: category.displayName,
+                        icon: category.systemImage,
+                        count: store.library.count(in: category)
+                    )
                 }
 
                 NavigationLink(value: SidebarSelection.downloads) {
                     Label {
                         HStack {
-                            Text("In download")
+                            Text(L10n.text("Downloads"))
                             Spacer()
                             if store.downloadManager.activeCount > 0 {
                                 Text("\(store.downloadManager.activeCount)")
@@ -35,90 +29,64 @@ struct SidebarView: View {
                                     .padding(.vertical, 1.5)
                                     .background(Color.accentColor, in: Capsule())
                                     .foregroundStyle(.white)
+                            } else if !store.downloadManager.localRecords.isEmpty {
+                                countText(store.downloadManager.localRecords.count)
                             }
                         }
                     } icon: {
                         Image(systemName: "arrow.down.circle")
                     }
                 }
-
-                NavigationLink(value: SidebarSelection.downloaded) {
-                    Label {
-                        HStack {
-                            Text("Scaricati")
-                            Spacer()
-                            Text("\(store.downloadManager.localRecords.count)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "checkmark.circle")
-                    }
-                }
             }
 
-            Section("Esplora") {
+            Section(L10n.text("Browse")) {
                 NavigationLink(value: SidebarSelection.allSources) {
-                    Label {
-                        HStack {
-                            Text("Tutte le fonti")
-                            Spacer()
-                            if !store.catalogItems.isEmpty {
-                                Text("\(store.filteredCatalogItems.count)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    } icon: {
-                        Image(systemName: "globe")
-                    }
+                    Label(L10n.text("All sources"), systemImage: "globe")
                 }
 
                 if store.installedExtensions.isEmpty {
-                    Text("Nessuna fonte installata")
+                    Text(L10n.text("No sources installed"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(store.installedExtensions) { ext in
                         NavigationLink(value: SidebarSelection.source(ext.uniqueKey)) {
-                            HStack(spacing: 8) {
+                            Label {
+                                HStack {
+                                    Text(ext.name)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(ext.displayLang)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                }
+                            } icon: {
                                 ExtensionIconView(
                                     iconUrl: ext.iconUrl,
                                     baseUrl: ext.baseUrl,
                                     uniqueKey: ext.uniqueKey,
                                     monogram: ext.monogram,
-                                    size: 20,
-                                    cornerRadius: 5
+                                    size: 18,
+                                    cornerRadius: 4.5
                                 )
-
-                                Text(ext.name)
-                                    .lineLimit(1)
-
-                                Spacer()
-
-                                Text(ext.displayLang)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.secondary)
                             }
                         }
                     }
                 }
             }
 
-            Section("Sistema") {
+            Section(L10n.text("System")) {
                 NavigationLink(value: SidebarSelection.extensions) {
                     Label {
                         HStack {
-                            Text("Estensioni")
+                            Text(L10n.text("Extensions"))
                             Spacer()
                             if store.hasExtensionUpdates {
                                 Circle()
                                     .fill(Color.orange)
                                     .frame(width: 7, height: 7)
                             }
-                            Text("\(store.installedExtensions.count)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            countText(store.installedExtensions.count)
                         }
                     } icon: {
                         Image(systemName: "puzzlepiece.extension")
@@ -128,8 +96,32 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
-            transferStatusStrip
+            if store.downloadManager.activeCount > 0 {
+                transferStatusStrip
+            }
         }
+    }
+
+    private func row(_ selection: SidebarSelection, title: String, icon: String, count: Int) -> some View {
+        NavigationLink(value: selection) {
+            Label {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    if count > 0 {
+                        countText(count)
+                    }
+                }
+            } icon: {
+                Image(systemName: icon)
+            }
+        }
+    }
+
+    private func countText(_ count: Int) -> some View {
+        Text("\(count)")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
     }
 
     private var transferStatusStrip: some View {
@@ -139,13 +131,11 @@ struct SidebarView: View {
                 Button {
                     store.selection = .downloads
                 } label: {
-                    HStack(spacing: 5) {
+                    Group {
                         if dm.downloadingCount > 0 {
-                            Text("\(dm.downloadingCount) attivi · \(dm.formattedAggregateSpeed)")
-                        } else if dm.activeCount > 0 {
-                            Text("\(dm.activeCount) in coda · In pausa")
+                            Text(verbatim: "\(L10n.text("\(dm.downloadingCount) active")) · \(dm.formattedAggregateSpeed)")
                         } else {
-                            Text("\(dm.localRecords.count) scaricati · Pronta")
+                            Text(L10n.text("\(dm.activeCount) queued · Paused"))
                         }
                     }
                     .font(.caption.weight(.semibold).monospacedDigit())
@@ -155,17 +145,15 @@ struct SidebarView: View {
                 }
                 .buttonStyle(.plain)
 
-                if dm.activeCount > 0 {
-                    Button {
-                        dm.toggleGlobalPause()
-                    } label: {
-                        Image(systemName: dm.isGloballyPaused ? "play.fill" : "pause.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .frame(width: 22, height: 20)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(dm.isGloballyPaused ? "Riprendi coda" : "Metti in pausa coda")
+                Button {
+                    dm.toggleGlobalPause()
+                } label: {
+                    Image(systemName: dm.isGloballyPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .frame(width: 22, height: 20)
                 }
+                .buttonStyle(.borderless)
+                .help(dm.isGloballyPaused ? L10n.text("Resume queue") : L10n.text("Pause queue"))
             }
 
             ProgressView(value: dm.overallActiveProgress)

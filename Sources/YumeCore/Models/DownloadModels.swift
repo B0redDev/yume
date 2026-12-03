@@ -11,7 +11,7 @@ public enum ExportFormat: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .cbz: return "CBZ"
         case .pdf: return "PDF"
-        case .folder: return "Cartella"
+        case .folder: return L10n.text("Folder")
         }
     }
 
@@ -49,12 +49,12 @@ public enum DownloadState: Equatable, Sendable {
 
     public var statusText: String {
         switch self {
-        case .queued: return "In coda"
-        case .fetchingPages: return "Lettura pagine…"
-        case .downloading: return "Download"
-        case .packaging: return "Impacchettamento…"
-        case .paused: return "In pausa"
-        case .completed: return "Completato"
+        case .queued: return L10n.text("Queued")
+        case .fetchingPages: return L10n.text("Loading pages…")
+        case .downloading: return L10n.text("Downloading")
+        case .packaging: return L10n.text("Packaging…")
+        case .paused: return L10n.text("Paused")
+        case .completed: return L10n.text("Completed")
         case .failed(let msg): return msg
         }
     }
@@ -118,10 +118,10 @@ public struct DownloadTaskItem: Identifiable, Sendable {
         guard bytesPerSecond > 0 else { return "—" }
         let mb = bytesPerSecond / (1024.0 * 1024.0)
         if mb >= 1.0 {
-            return String(format: "%.1f MB/s", mb)
+            return String(format: "%.1f MB/s", locale: Locale.current, mb)
         }
         let kb = bytesPerSecond / 1024.0
-        return String(format: "%.0f KB/s", kb)
+        return String(format: "%.0f KB/s", locale: Locale.current, kb)
     }
 }
 
@@ -137,6 +137,7 @@ public struct LocalDownloadRecord: Codable, Identifiable, Hashable, Sendable {
     public let fileSizeBytes: Int64
     public let pageCount: Int
     public let downloadedAt: Date
+    public let coverUrl: String?
 
     public init(
         id: String,
@@ -149,7 +150,8 @@ public struct LocalDownloadRecord: Codable, Identifiable, Hashable, Sendable {
         outputPath: String,
         fileSizeBytes: Int64,
         pageCount: Int,
-        downloadedAt: Date = Date()
+        downloadedAt: Date = Date(),
+        coverUrl: String? = nil
     ) {
         self.id = id
         self.sourceKey = sourceKey
@@ -162,6 +164,7 @@ public struct LocalDownloadRecord: Codable, Identifiable, Hashable, Sendable {
         self.fileSizeBytes = fileSizeBytes
         self.pageCount = pageCount
         self.downloadedAt = downloadedAt
+        self.coverUrl = coverUrl
     }
 
     public var formattedSize: String {

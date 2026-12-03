@@ -10,11 +10,11 @@ public enum MangaStatus: Int, Codable, Hashable, Sendable {
 
     public var displayLabel: String {
         switch self {
-        case .ongoing: return "In corso"
-        case .completed, .publishingFinished: return "Completato"
-        case .hiatus: return "In pausa"
-        case .canceled: return "Cancellato"
-        case .unknown: return "Sconosciuto"
+        case .ongoing: return L10n.text("Ongoing")
+        case .completed, .publishingFinished: return L10n.text("Completed")
+        case .hiatus: return L10n.text("On hiatus")
+        case .canceled: return L10n.text("Canceled")
+        case .unknown: return L10n.text("Unknown")
         }
     }
 }
@@ -58,22 +58,10 @@ public struct MangaSummary: Identifiable, Hashable, Codable, Sendable {
 }
 
 private enum ChapterDateFormatter {
-    private static let lock = NSLock()
-    private static let formatter: DateFormatter = {
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "it_IT")
-        fmt.dateStyle = .medium
-        fmt.timeStyle = .none
-        return fmt
-    }()
-
     static func format(raw: String?) -> String? {
         guard let raw, let ms = Double(raw), ms > 0 else { return nil }
         let seconds = ms > 10_000_000_000 ? ms / 1000.0 : ms
-        let date = Date(timeIntervalSince1970: seconds)
-        lock.lock()
-        defer { lock.unlock() }
-        return formatter.string(from: date)
+        return Date(timeIntervalSince1970: seconds).formatted(date: .abbreviated, time: .omitted)
     }
 }
 

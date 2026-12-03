@@ -152,7 +152,7 @@ struct ReaderScrubberView: View {
                         .font(.system(size: 9))
                         .foregroundStyle(.orange)
                 }
-                Text("Pagina \(pageIdx + 1)")
+                Text(L10n.text("Page \(pageIdx + 1)"))
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.white)
             }
