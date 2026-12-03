@@ -95,9 +95,25 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            if store.downloadManager.activeCount > 0 {
-                transferStatusStrip
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 6) {
+                if store.downloadManager.activeCount > 0 {
+                    transferStatusStrip
+                }
+                HStack {
+                    SettingsLink {
+                        Label(L10n.text("Settings"), systemImage: "gearshape")
+                            .labelStyle(.iconOnly)
+                            .font(.system(size: 14))
+                            .frame(width: 28, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L10n.text("Settings (⌘,)"))
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
             }
         }
     }
@@ -172,6 +188,5 @@ struct SidebarView: View {
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
         .padding(.horizontal, 10)
-        .padding(.bottom, 10)
     }
 }
