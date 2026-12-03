@@ -29,6 +29,12 @@ struct MainSplitView: View {
                         MangaInspectorView(store: store)
                             .inspectorColumnWidth(min: 320, ideal: 364, max: 460)
                     }
+                    // Opened tens of times a day: animating it would re-lay out the whole grid every frame,
+                    // with covers jumping between column counts. It snaps open and closed instead.
+                    .transaction(value: shouldShowInspector) { transaction in
+                        transaction.animation = nil
+                        transaction.disablesAnimations = true
+                    }
                     .navigationTitle(store.currentSourceTitle)
                     .toolbar {
                         if store.activeReaderSession == nil {
@@ -43,8 +49,10 @@ struct MainSplitView: View {
                         }
                     }
             }
-            .opacity(store.activeReaderSession == nil ? 1 : 0)
+            // Stays visible under the opaque reader, so the reader fades over it instead of both
+            // full-window layers blending (and the window background showing through mid-fade).
             .allowsHitTesting(store.activeReaderSession == nil)
+            .accessibilityHidden(store.activeReaderSession != nil)
             .onExitCommand {
                 if store.activeReaderSession == nil && store.selectedManga != nil {
                     store.clearSelection()
@@ -54,10 +62,12 @@ struct MainSplitView: View {
             if let session = store.activeReaderSession {
                 MangaReaderView(store: store, session: session)
                     .id(session.id)
-                    .transition(.opacity)
+                    .transition(.asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.2)),
+                        removal: .opacity.animation(.easeOut(duration: 0.15))
+                    ))
             }
         }
-        .animation(.easeOut(duration: 0.18), value: store.activeReaderSession?.id)
         .onChange(of: store.selection) { _, newValue in
             store.handleSelectionChange(newValue)
         }

@@ -86,7 +86,6 @@ struct MangaReaderView: View {
         }
         .opacity(viewModel.hudVisible ? 1 : 0)
         .allowsHitTesting(viewModel.hudVisible)
-        .animation(.easeOut(duration: 0.18), value: viewModel.hudVisible)
     }
 
     private var topFloatingPill: some View {

@@ -35,7 +35,6 @@ struct MangaInspectorView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Color(nsColor: .windowBackgroundColor))
-                .animation(.easeOut(duration: 0.16), value: store.isLoadingDetail)
             } else {
                 ContentUnavailableView(
                     L10n.text("Select a manga"),

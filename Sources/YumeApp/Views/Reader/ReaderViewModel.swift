@@ -460,21 +460,19 @@ final class ReaderViewModel {
 
     // MARK: - HUD & Overlay
 
+    /// User-driven show/hide is instant: it happens dozens of times per chapter, and fading the
+    /// material pills drops a frame on every step of the fade. Only the idle auto-hide fades.
     func toggleHUD() {
-        withAnimation(.easeOut(duration: 0.18)) {
-            hudVisible.toggle()
-            if !hudVisible {
-                activePopover = nil
-            }
+        hudVisible.toggle()
+        if !hudVisible {
+            activePopover = nil
         }
         updateAutoHideTimer()
     }
 
     func revealHUDAndResetTimer() {
         if !hudVisible {
-            withAnimation(.easeOut(duration: 0.18)) {
-                hudVisible = true
-            }
+            hudVisible = true
         }
         resetAutoHideTimer()
     }
@@ -506,14 +504,14 @@ final class ReaderViewModel {
 
     func showToast(_ message: String) {
         toastTask?.cancel()
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(.easeOut(duration: 0.2)) {
             toastMessage = message
         }
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.8))
             if Task.isCancelled { return }
             await MainActor.run {
-                withAnimation(.easeOut(duration: 0.22)) {
+                withAnimation(.easeOut(duration: 0.15)) {
                     self?.toastMessage = nil
                 }
             }

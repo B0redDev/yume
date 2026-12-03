@@ -59,8 +59,8 @@ struct ReaderScrubberView: View {
                     Circle()
                         .fill(Color.white)
                         .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
-                        .frame(width: viewModel.isScrubbing || hoveredPageIndex != nil ? 13 : 10,
-                               height: viewModel.isScrubbing || hoveredPageIndex != nil ? 13 : 10)
+                        .frame(width: 13, height: 13)
+                        .scaleEffect(viewModel.isScrubbing || hoveredPageIndex != nil ? 1 : 10.0 / 13.0)
                         .position(x: min(max(6, thumbX), max(6, width - 6)), y: geo.size.height / 2)
                         .animation(.easeOut(duration: 0.12), value: viewModel.isScrubbing)
                 }
