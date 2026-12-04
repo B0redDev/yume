@@ -10,18 +10,23 @@ public final class DownloadManager {
     public private(set) var localRecords: [LocalDownloadRecord] = [] {
         didSet { rebuildRecordsIndex() }
     }
+    /// Derived, never persisted: records whose file is gone stay in `localRecords` so the user can relink them.
+    public private(set) var unavailableRecordIds: Set<String> = []
+    /// Orders availability observations: a scan applies only to records no newer direct observation touched.
+    private var observationClock = 0
+    private var observedAt: [String: Int] = [:]
 
     public var exportFormat: ExportFormat {
-        didSet { UserDefaults.standard.set(exportFormat.rawValue, forKey: "yume.exportFormat") }
+        didSet { defaults.set(exportFormat.rawValue, forKey: "yume.exportFormat") }
     }
 
     public var destinationURL: URL {
-        didSet { UserDefaults.standard.set(destinationURL.path, forKey: "yume.destinationPath") }
+        didSet { defaults.set(destinationURL.path, forKey: "yume.destinationPath") }
     }
 
     public var maxConcurrentDownloads: Int {
         didSet {
-            UserDefaults.standard.set(maxConcurrentDownloads, forKey: "yume.maxConcurrent")
+            defaults.set(maxConcurrentDownloads, forKey: "yume.maxConcurrent")
             pumpQueue()
         }
     }
@@ -29,13 +34,18 @@ public final class DownloadManager {
     public var isGloballyPaused: Bool = false
 
     private let recordsFile: URL
+    private let queueFile: URL
+    private let defaults: UserDefaults
     private let session: URLSession
     private let ioQueue = DispatchQueue(label: "dev.yume.downloads.io", qos: .utility)
     private var tasksById: [String: DownloadTaskItem] = [:]
     private var recordsById: [String: LocalDownloadRecord] = [:]
     private var downloadedCountByMangaKey: [String: Int] = [:]
+    /// One entry per chapter that has a runner. Pause and cancel only ask a runner to stop: the entry stays until it has
+    /// really returned, so a resumed chapter never gets a second runner while the first one unwinds.
     private var runningSwiftTasks: [String: Task<Void, Never>] = [:]
-    private var runtimeProvider: ((String) async throws -> JSExtensionRuntime)?
+    /// Set once by the store. A restored queue starts through it without a new `enqueue`.
+    public var runtimeProvider: ((String) async throws -> JSExtensionRuntime)?
 
     private static let defaultUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
@@ -44,7 +54,8 @@ public final class DownloadManager {
         .appendingPathComponent("Manga", isDirectory: true)
     private static let defaultConcurrency = 2
 
-    public init(baseDirectory: URL? = nil, session: URLSession? = nil) {
+    public init(baseDirectory: URL? = nil, session: URLSession? = nil, userDefaults: UserDefaults = .standard) {
+        self.defaults = userDefaults
         let dir: URL
         if let baseDirectory {
             dir = baseDirectory
@@ -55,21 +66,22 @@ public final class DownloadManager {
         }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.recordsFile = dir.appendingPathComponent("downloads.json")
+        self.queueFile = dir.appendingPathComponent("download_queue.json")
 
-        if let rawFmt = UserDefaults.standard.string(forKey: "yume.exportFormat"),
+        if let rawFmt = userDefaults.string(forKey: "yume.exportFormat"),
            let fmt = ExportFormat(rawValue: rawFmt) {
             self.exportFormat = fmt
         } else {
             self.exportFormat = Self.defaultExportFormat
         }
 
-        if let savedPath = UserDefaults.standard.string(forKey: "yume.destinationPath"), !savedPath.isEmpty {
+        if let savedPath = userDefaults.string(forKey: "yume.destinationPath"), !savedPath.isEmpty {
             self.destinationURL = URL(fileURLWithPath: savedPath, isDirectory: true)
         } else {
             self.destinationURL = Self.defaultDestinationURL
         }
 
-        let savedConcurrency = UserDefaults.standard.integer(forKey: "yume.maxConcurrent")
+        let savedConcurrency = userDefaults.integer(forKey: "yume.maxConcurrent")
         self.maxConcurrentDownloads = (1...4).contains(savedConcurrency) ? savedConcurrency : Self.defaultConcurrency
 
         if let session {
@@ -84,6 +96,7 @@ public final class DownloadManager {
         }
 
         loadLocalRecords()
+        loadQueue()
     }
 
     public func resetPreferences() {
@@ -136,8 +149,24 @@ public final class DownloadManager {
         tasksById["\(sourceKey)::\(chapterUrl)"]
     }
 
+    public func isAvailable(_ record: LocalDownloadRecord) -> Bool {
+        !unavailableRecordIds.contains(record.id)
+    }
+
+    /// Available records only: callers must not be able to treat a missing file as readable.
     public func recordForChapter(sourceKey: String, chapterUrl: String) -> LocalDownloadRecord? {
-        recordsById["\(sourceKey)::\(chapterUrl)"]
+        let id = "\(sourceKey)::\(chapterUrl)"
+        return unavailableRecordIds.contains(id) ? nil : recordsById[id]
+    }
+
+    public func unavailableRecordForChapter(sourceKey: String, chapterUrl: String) -> LocalDownloadRecord? {
+        let id = "\(sourceKey)::\(chapterUrl)"
+        return unavailableRecordIds.contains(id) ? recordsById[id] : nil
+    }
+
+    /// `recordForChapter` by the full record id (`"<sourceKey>::<chapterUrl>"`, also a reading-progress chapter id).
+    public func availableRecord(id: String) -> LocalDownloadRecord? {
+        unavailableRecordIds.contains(id) ? nil : recordsById[id]
     }
 
     public func downloadedCount(sourceKey: String, mangaTitle: String) -> Int {
@@ -159,10 +188,15 @@ public final class DownloadManager {
         byId.reserveCapacity(localRecords.count)
         for rec in localRecords {
             byId[rec.id] = rec
-            counts["\(rec.sourceKey)::\(rec.mangaTitle)", default: 0] += 1
+            if !unavailableRecordIds.contains(rec.id) {
+                counts["\(rec.sourceKey)::\(rec.mangaTitle)", default: 0] += 1
+            }
         }
         recordsById = byId
         downloadedCountByMangaKey = counts
+        if !unavailableRecordIds.isSubset(of: byId.keys) {
+            unavailableRecordIds.formIntersection(byId.keys)
+        }
     }
 
     // MARK: - Queue Controls
@@ -171,26 +205,27 @@ public final class DownloadManager {
         chapters: [ChapterInfo],
         manga: MangaSummary,
         author: String = "",
-        format: ExportFormat? = nil,
-        runtimeProvider: @escaping (String) async throws -> JSExtensionRuntime
+        format: ExportFormat? = nil
     ) {
-        self.runtimeProvider = runtimeProvider
         let fmt = format ?? exportFormat
 
         for ch in chapters {
             let id = "\(manga.sourceKey)::\(ch.url)"
             if let idx = tasks.firstIndex(where: { $0.id == id }) {
-                if case .failed = tasks[idx].state {
+                switch tasks[idx].state {
+                case .failed:
+                    requeue(idx, format: fmt, author: author)
+                case .completed where !hasLiveRecord(id: id, format: fmt):
+                    // Another format (or the file is gone) is a new artifact, without waiting for "Clear completed".
+                    requeue(idx, format: fmt, author: author)
+                case .paused:
                     tasks[idx].state = .queued
-                    tasks[idx].pagesDone = 0
-                    tasks[idx].totalPages = 0
-                    tasks[idx].bytesPerSecond = 0
-                    tasks[idx].format = fmt
-                } else if tasks[idx].state == .paused {
-                    tasks[idx].state = .queued
+                default:
+                    break
                 }
                 continue
             }
+            if hasLiveRecord(id: id, format: fmt) { continue }
 
             let item = DownloadTaskItem(
                 sourceKey: manga.sourceKey,
@@ -200,72 +235,75 @@ public final class DownloadManager {
                 coverUrl: manga.imageUrl,
                 chapterName: ch.name,
                 chapterUrl: ch.url,
-                format: fmt
+                format: fmt,
+                author: author
             )
             tasks.append(item)
         }
 
-        pumpQueue(author: author)
+        saveQueue()
+        pumpQueue()
     }
 
     public func pause(taskId: String) {
         runningSwiftTasks[taskId]?.cancel()
-        runningSwiftTasks.removeValue(forKey: taskId)
         if let idx = tasks.firstIndex(where: { $0.id == taskId }) {
             if tasks[idx].state.isActive {
                 tasks[idx].state = .paused
                 tasks[idx].bytesPerSecond = 0
             }
         }
+        saveQueue()
         pumpQueue()
     }
 
     public func resume(taskId: String) {
         if let idx = tasks.firstIndex(where: { $0.id == taskId }), tasks[idx].state == .paused {
             tasks[idx].state = .queued
-            isGloballyPaused = false
         }
+        saveQueue()
         pumpQueue()
     }
 
-    public func retry(taskId: String, runtimeProvider: ((String) async throws -> JSExtensionRuntime)? = nil) {
-        if let runtimeProvider {
-            self.runtimeProvider = runtimeProvider
-        }
+    public func retry(taskId: String) {
         if let idx = tasks.firstIndex(where: { $0.id == taskId }) {
-            tasks[idx].state = .queued
-            tasks[idx].pagesDone = 0
-            tasks[idx].totalPages = 0
-            tasks[idx].bytesPerSecond = 0
+            requeue(idx)
         }
+        saveQueue()
         pumpQueue()
     }
 
     public func cancel(taskId: String) {
         runningSwiftTasks[taskId]?.cancel()
-        runningSwiftTasks.removeValue(forKey: taskId)
         tasks.removeAll { $0.id == taskId }
+        saveQueue()
         pumpQueue()
     }
 
+    /// A suspension, not a pause: running chapters go back to the queue (they restart from page 1 anyway) and a chapter
+    /// the user paused by hand stays paused through the whole cycle.
     public func toggleGlobalPause() {
         isGloballyPaused.toggle()
         if isGloballyPaused {
-            for item in tasks where item.state.isActive {
-                runningSwiftTasks[item.id]?.cancel()
-                runningSwiftTasks.removeValue(forKey: item.id)
-                if let idx = tasks.firstIndex(where: { $0.id == item.id }),
-                   tasks[idx].state != .queued {
-                    tasks[idx].state = .paused
-                    tasks[idx].bytesPerSecond = 0
-                }
+            for idx in tasks.indices where tasks[idx].state.isActive && tasks[idx].state != .queued {
+                runningSwiftTasks[tasks[idx].id]?.cancel()
+                requeue(idx)
             }
         } else {
-            for idx in tasks.indices where tasks[idx].state == .paused {
-                tasks[idx].state = .queued
-            }
             pumpQueue()
         }
+        saveQueue()
+    }
+
+    private func requeue(_ idx: Int, format: ExportFormat? = nil, author: String? = nil) {
+        tasks[idx].state = .queued
+        tasks[idx].pagesDone = 0
+        tasks[idx].totalPages = 0
+        tasks[idx].totalBytesDownloaded = 0
+        tasks[idx].bytesPerSecond = 0
+        tasks[idx].outputPath = nil
+        if let format { tasks[idx].format = format }
+        if let author { tasks[idx].author = author }
     }
 
     public func clearCompleted() {
@@ -277,32 +315,94 @@ public final class DownloadManager {
             try? FileManager.default.trashItem(at: URL(fileURLWithPath: rec.outputPath), resultingItemURL: nil)
         }
         localRecords.removeAll { $0.id == id }
+        observedAt[id] = nil
         saveLocalRecords()
+    }
+
+    public func markUnavailable(recordId: String) {
+        guard recordsById[recordId] != nil, !unavailableRecordIds.contains(recordId) else { return }
+        stamp(recordId)
+        unavailableRecordIds.insert(recordId)
+        rebuildRecordsIndex()
+        dropCompletedTasksOfUnavailableRecords()
+    }
+
+    /// Runs the stat calls off the main actor. Per record, the newest observation wins: a scan never
+    /// overwrites what a reader failure, a completed download or a relink saw after the scan started.
+    public func refreshAvailability() async {
+        observationClock += 1
+        let started = observationClock
+        let snapshot = localRecords.map { ($0.id, $0.outputPath) }
+        let missing = await Task.detached(priority: .utility) {
+            Set(snapshot.filter { !FileManager.default.fileExists(atPath: $0.1) }.map { $0.0 })
+        }.value
+        var next = unavailableRecordIds
+        for (id, path) in snapshot where recordsById[id]?.outputPath == path && observedAt[id, default: 0] < started {
+            observedAt[id] = started
+            if missing.contains(id) { next.insert(id) } else { next.remove(id) }
+        }
+        guard next != unavailableRecordIds else { return }
+        unavailableRecordIds = next
+        rebuildRecordsIndex()
+        dropCompletedTasksOfUnavailableRecords()
+    }
+
+    public func relink(recordId: String, to url: URL) async throws {
+        guard recordsById[recordId] != nil else { throw DownloadRelinkError.recordNotFound }
+        let candidate = try await Task.detached(priority: .userInitiated) {
+            try DownloadRelinkInspector.inspect(url)
+        }.value
+        // The list may have changed while the file was being read.
+        guard let index = localRecords.firstIndex(where: { $0.id == recordId }) else {
+            throw DownloadRelinkError.recordNotFound
+        }
+        let target = candidate.url.standardizedFileURL.path
+        // shortcut: compares standardized paths only, so two symlink aliases of one file are not detected; upgrade if aliases ever matter.
+        if let other = localRecords.first(where: {
+            $0.id != recordId && URL(fileURLWithPath: $0.outputPath).standardizedFileURL.path == target
+        }) {
+            throw DownloadRelinkError.alreadyLinked(chapterName: other.chapterName)
+        }
+        stamp(recordId)
+        unavailableRecordIds.remove(recordId)
+        localRecords[index] = localRecords[index].relinked(to: candidate)
+        saveLocalRecords()
+    }
+
+    private func stamp(_ id: String) {
+        observationClock += 1
+        observedAt[id] = observationClock
+    }
+
+    /// A finished task whose file is gone no longer counts as downloaded: dropping it lets the chapter be requested again.
+    private func dropCompletedTasksOfUnavailableRecords() {
+        let stale = { (task: DownloadTaskItem) in task.state.isTerminalCompleted && self.unavailableRecordIds.contains(task.id) }
+        if tasks.contains(where: stale) { tasks.removeAll(where: stale) }
     }
 
     // MARK: - Execution
 
-    private func pumpQueue(author: String = "") {
+    /// Starts what `init` restored from `download_queue.json`; call once `runtimeProvider` is set.
+    public func startRestoredQueue() { pumpQueue() }
+
+    private func pumpQueue() {
         guard !isGloballyPaused, let runtimeProvider else { return }
 
-        let currentlyRunning = runningSwiftTasks.count
-        let slots = max(0, maxConcurrentDownloads - currentlyRunning)
-        guard slots > 0 else { return }
-
-        let queuedIds = tasks.filter { $0.state == .queued }.prefix(slots).map(\.id)
-        for taskId in queuedIds {
-            guard let item = tasks.first(where: { $0.id == taskId }) else { continue }
-            let swiftTask = Task { [weak self] in
+        var slots = maxConcurrentDownloads - runningSwiftTasks.count
+        for idx in tasks.indices where slots > 0 && tasks[idx].state == .queued && runningSwiftTasks[tasks[idx].id] == nil {
+            slots -= 1
+            let taskId = tasks[idx].id
+            // Claimed here, not when the runner starts: a second pump can't pick the same chapter in between.
+            tasks[idx].state = .fetchingPages
+            runningSwiftTasks[taskId] = Task { [weak self] in
                 guard let self else { return }
-                await self.executeDownload(taskId: item.id, author: author, runtimeProvider: runtimeProvider)
+                await self.executeDownload(taskId: taskId, runtimeProvider: runtimeProvider)
             }
-            runningSwiftTasks[taskId] = swiftTask
         }
     }
 
     private func executeDownload(
         taskId: String,
-        author: String,
         runtimeProvider: (String) async throws -> JSExtensionRuntime
     ) async {
         defer {
@@ -310,23 +410,25 @@ public final class DownloadManager {
             pumpQueue()
         }
 
-        guard let task = tasks.first(where: { $0.id == taskId }) else { return }
-        updateTask(taskId) { $0.state = .fetchingPages }
+        guard !Task.isCancelled, let task = tasks.first(where: { $0.id == taskId }) else { return }
 
         do {
             let runtime = try await runtimeProvider(task.sourceKey)
             try Task.checkCancellation()
 
             let pages = try await runtime.getPageList(url: task.chapterUrl)
+            try Task.checkCancellation()
             guard !pages.isEmpty else {
                 updateTask(taskId) {
                     $0.state = .failed(L10n.text("No pages found."))
                     $0.bytesPerSecond = 0
                 }
+                saveQueue()
                 return
             }
 
             let sourceHeaders = await runtime.getHeaders()
+            try Task.checkCancellation()
             let baseUrl = runtime.installedExtension.baseUrl
 
             updateTask(taskId) {
@@ -392,31 +494,32 @@ public final class DownloadManager {
                 $0.bytesPerSecond = 0
             }
 
-            let outputURL = buildOutputURL(for: task)
             let metadata = ComicMetadata(
                 series: task.mangaTitle,
                 chapter: task.chapterName,
-                writer: author,
+                writer: task.author,
                 sourceName: task.sourceName
             )
 
             let sortedPayloads = payloads.sorted { $0.index < $1.index }
 
-            switch task.format {
-            case .cbz:
-                try CBZWriter.write(pages: sortedPayloads, metadata: metadata, to: outputURL)
-            case .pdf:
-                try PDFWriter.write(pages: sortedPayloads, to: outputURL)
-            case .folder:
-                try FileManager.default.createDirectory(at: outputURL, withIntermediateDirectories: true)
-                for (idx, p) in sortedPayloads.enumerated() {
-                    let ext = p.fileExtension.isEmpty ? "jpg" : p.fileExtension
-                    let fileURL = outputURL.appendingPathComponent(String(format: "%03d.%@", idx + 1, ext))
-                    try p.data.write(to: fileURL, options: .atomic)
+            let outputURL = try publish(task) { staged in
+                switch task.format {
+                case .cbz:
+                    try CBZWriter.write(pages: sortedPayloads, metadata: metadata, to: staged)
+                case .pdf:
+                    try PDFWriter.write(pages: sortedPayloads, to: staged)
+                case .folder:
+                    try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+                    for (idx, p) in sortedPayloads.enumerated() {
+                        let ext = p.fileExtension.isEmpty ? "jpg" : p.fileExtension
+                        let fileURL = staged.appendingPathComponent(String(format: "%03d.%@", idx + 1, ext))
+                        try p.data.write(to: fileURL, options: .atomic)
+                    }
                 }
             }
 
-            let finalSize = fileSizeBytes(at: outputURL)
+            let finalSize = Self.fileSizeBytes(at: outputURL)
             let record = LocalDownloadRecord(
                 id: task.id,
                 sourceKey: task.sourceKey,
@@ -431,34 +534,44 @@ public final class DownloadManager {
                 coverUrl: task.coverUrl
             )
 
-            localRecords.removeAll { $0.id == record.id }
-            localRecords.insert(record, at: 0)
-            saveLocalRecords()
-
-            updateTask(taskId) {
-                $0.state = .completed
-                $0.outputPath = outputURL.path
-                $0.bytesPerSecond = 0
-            }
+            completeDownload(taskId: taskId, record: record)
         } catch is CancellationError {
-            // Leave state as `.paused` or removed as set by pause()/cancel().
+            // pause(), cancel() and the global suspension already set the state.
+        } catch where Task.isCancelled {
+            // URLSession reports a cancelled request as URLError.cancelled, not CancellationError.
         } catch {
             updateTask(taskId) {
                 $0.state = .failed(error.localizedDescription)
                 $0.bytesPerSecond = 0
             }
+            saveQueue()
         }
     }
 
+    func completeDownload(taskId: String, record: LocalDownloadRecord) {
+        stamp(record.id)
+        unavailableRecordIds.remove(record.id)
+        localRecords.removeAll { $0.id == record.id }
+        localRecords.insert(record, at: 0)
+        saveLocalRecords()
+
+        updateTask(taskId) {
+            $0.state = .completed
+            $0.outputPath = record.outputPath
+            $0.bytesPerSecond = 0
+        }
+        saveQueue()
+    }
+
+    /// A cancelled runner writes nothing: its chapter was paused, cancelled or suspended and may already be someone else's.
     private func updateTask(_ taskId: String, mutate: (inout DownloadTaskItem) -> Void) {
-        if let idx = tasks.firstIndex(where: { $0.id == taskId }) {
-            mutate(&tasks[idx])
-        }
+        guard !Task.isCancelled, let idx = tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        mutate(&tasks[idx])
     }
 
-    private func buildOutputURL(for task: DownloadTaskItem) -> URL {
+    private func buildOutputURL(for task: DownloadTaskItem, attempt: Int = 1) -> URL {
         let mangaFolder = Self.sanitizeFilename(task.mangaTitle)
-        let chapterBase = Self.sanitizeFilename(task.chapterName)
+        let chapterBase = Self.sanitizeFilename(task.chapterName) + (attempt > 1 ? " (\(attempt))" : "")
         let seriesDir = destinationURL.appendingPathComponent(mangaFolder, isDirectory: true)
         switch task.format {
         case .cbz:
@@ -470,14 +583,41 @@ public final class DownloadManager {
         }
     }
 
+    /// First name that is neither on disk nor claimed by another chapter's record: nothing is ever overwritten.
+    private func freeOutputURL(for task: DownloadTaskItem) throws -> URL {
+        let claimed = Set(localRecords.lazy.filter { $0.id != task.id }.map(\.outputPath))
+        for attempt in 1...999 {
+            let candidate = buildOutputURL(for: task, attempt: attempt)
+            if !claimed.contains(candidate.path) && !FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+
+    /// Writes to a staging item next to the destination, then moves it to the first free name, so the final path never
+    /// holds a partial file. No `await` between choosing the name and the move: concurrent tasks cannot pick the same name.
+    private func publish(_ task: DownloadTaskItem, write: (URL) throws -> Void) throws -> URL {
+        let fm = FileManager.default
+        let seriesDir = buildOutputURL(for: task).deletingLastPathComponent()
+        try fm.createDirectory(at: seriesDir, withIntermediateDirectories: true)
+        let staged = seriesDir.appendingPathComponent(".yume-part-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: staged) }
+        try write(staged)
+        let final = try freeOutputURL(for: task)
+        try fm.moveItem(at: staged, to: final)
+        return final
+    }
+
     private static func sanitizeFilename(_ raw: String) -> String {
         let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
         let cleaned = raw.components(separatedBy: invalid).joined(separator: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? "Untitled" : cleaned
+        // Titles come from extension scripts: "." and ".." would resolve outside the destination folder.
+        return cleaned.isEmpty || cleaned.allSatisfy({ $0 == "." }) ? "Untitled" : cleaned
     }
 
-    private func fileSizeBytes(at url: URL) -> Int64 {
+    nonisolated static func fileSizeBytes(at url: URL) -> Int64 {
         let fm = FileManager.default
         if let attrs = try? fm.attributesOfItem(atPath: url.path),
            let size = attrs[.size] as? Int64,
@@ -569,10 +709,13 @@ public final class DownloadManager {
     // MARK: - Local Records Persistence
 
     public func flushSync() {
-        let snapshot = localRecords
-        let target = recordsFile
+        let records = localRecords
+        let queue = queueSnapshot()
+        let recordsTarget = recordsFile
+        let queueTarget = queueFile
         ioQueue.sync {
-            Self.writeRecords(snapshot, to: target)
+            Self.writeRecords(records, to: recordsTarget)
+            Self.writeQueue(queue, to: queueTarget)
         }
     }
 
@@ -581,7 +724,10 @@ public final class DownloadManager {
               let decoded = try? JSONDecoder().decode([LocalDownloadRecord].self, from: data) else {
             return
         }
-        localRecords = decoded.filter { FileManager.default.fileExists(atPath: $0.outputPath) }
+        unavailableRecordIds = Set(
+            decoded.filter { record in !FileManager.default.fileExists(atPath: record.outputPath) }.map(\.id)
+        )
+        localRecords = decoded
         rebuildRecordsIndex()
     }
 
@@ -596,5 +742,59 @@ public final class DownloadManager {
     nonisolated private static func writeRecords(_ records: [LocalDownloadRecord], to url: URL) {
         guard let data = try? JSONEncoder().encode(records) else { return }
         try? data.write(to: url, options: .atomic)
+    }
+
+    // MARK: - Queue Persistence
+
+    /// Separate from `downloads.json` (a bare array) so older builds keep reading their records.
+    private struct QueueFile: Codable {
+        var isGloballyPaused: Bool
+        var tasks: [DownloadTaskItem]
+    }
+
+    private func queueSnapshot() -> QueueFile {
+        QueueFile(isGloballyPaused: isGloballyPaused, tasks: tasks.filter { !$0.state.isTerminalCompleted })
+    }
+
+    private func saveQueue() {
+        let snapshot = queueSnapshot()
+        let target = queueFile
+        ioQueue.async {
+            Self.writeQueue(snapshot, to: target)
+        }
+    }
+
+    nonisolated private static func writeQueue(_ file: QueueFile, to url: URL) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(file) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// A finished chapter whose file is still there; the file itself is the proof, so a crash between the
+    /// record and the queue update never downloads it again. A different format is a different artifact.
+    private func hasLiveRecord(id: String, format: ExportFormat) -> Bool {
+        guard let record = recordsById[id], record.format == format, isAvailable(record) else { return false }
+        return FileManager.default.fileExists(atPath: record.outputPath)
+    }
+
+    /// An interruption restarts the chapter from its first page (no partial pages are kept); a manual pause is a user choice.
+    private func loadQueue() {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let data = try? Data(contentsOf: queueFile),
+              let file = try? decoder.decode(QueueFile.self, from: data) else { return }
+        tasks = file.tasks.compactMap { item in
+            if hasLiveRecord(id: item.id, format: item.format) { return nil }
+            var item = item
+            switch item.state {
+            case .completed: return nil
+            case .paused, .failed: break
+            case .queued, .fetchingPages, .downloading, .packaging: item.state = .queued
+            }
+            return item
+        }
+        // The pause button is disabled with nothing to pause, so a flag without tasks could never be cleared.
+        isGloballyPaused = file.isGloballyPaused && activeCount > 0
     }
 }

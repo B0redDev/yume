@@ -24,7 +24,7 @@ public enum ExportFormat: String, Codable, CaseIterable, Identifiable, Sendable 
     }
 }
 
-public enum DownloadState: Equatable, Sendable {
+public enum DownloadState: Equatable, Codable, Sendable {
     case queued
     case fetchingPages
     case downloading
@@ -60,7 +60,7 @@ public enum DownloadState: Equatable, Sendable {
     }
 }
 
-public struct DownloadTaskItem: Identifiable, Sendable {
+public struct DownloadTaskItem: Identifiable, Codable, Sendable {
     public let id: String
     public let sourceKey: String
     public let sourceName: String
@@ -71,12 +71,19 @@ public struct DownloadTaskItem: Identifiable, Sendable {
     public let chapterUrl: String
     public var format: ExportFormat
     public var state: DownloadState
-    public var pagesDone: Int
-    public var totalPages: Int
-    public var bytesPerSecond: Double
-    public var totalBytesDownloaded: Int64
+    public var author: String
+    // Transient: a restart always begins again at the first page, so none of this is persisted.
+    public var pagesDone: Int = 0
+    public var totalPages: Int = 0
+    public var bytesPerSecond: Double = 0
+    public var totalBytesDownloaded: Int64 = 0
     public var outputPath: String?
     public let createdAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id, sourceKey, sourceName, mangaTitle, mangaLink, coverUrl
+        case chapterName, chapterUrl, format, state, author, createdAt
+    }
 
     public init(
         sourceKey: String,
@@ -86,7 +93,8 @@ public struct DownloadTaskItem: Identifiable, Sendable {
         coverUrl: String,
         chapterName: String,
         chapterUrl: String,
-        format: ExportFormat
+        format: ExportFormat,
+        author: String = ""
     ) {
         self.id = "\(sourceKey)::\(chapterUrl)"
         self.sourceKey = sourceKey
@@ -98,11 +106,7 @@ public struct DownloadTaskItem: Identifiable, Sendable {
         self.chapterUrl = chapterUrl
         self.format = format
         self.state = .queued
-        self.pagesDone = 0
-        self.totalPages = 0
-        self.bytesPerSecond = 0
-        self.totalBytesDownloaded = 0
-        self.outputPath = nil
+        self.author = author
         self.createdAt = Date()
     }
 
@@ -169,5 +173,16 @@ public struct LocalDownloadRecord: Codable, Identifiable, Hashable, Sendable {
 
     public var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file)
+    }
+
+    /// Same chapter (same id, so reading progress carries over), new location.
+    func relinked(to candidate: DownloadRelinkCandidate) -> LocalDownloadRecord {
+        LocalDownloadRecord(
+            id: id, sourceKey: sourceKey, sourceName: sourceName, mangaTitle: mangaTitle,
+            chapterName: chapterName, chapterUrl: chapterUrl,
+            format: candidate.format, outputPath: candidate.url.path,
+            fileSizeBytes: candidate.fileSizeBytes, pageCount: candidate.pageCount,
+            downloadedAt: downloadedAt, coverUrl: coverUrl
+        )
     }
 }

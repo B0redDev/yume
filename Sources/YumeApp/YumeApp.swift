@@ -44,6 +44,15 @@ struct YumeApp: App {
                     store.library.flushSync()
                     store.downloadManager.flushSync()
                 }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    Task { await store.downloadManager.refreshAvailability() }
+                }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
+                    Task { await store.downloadManager.refreshAvailability() }
+                }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
+                    Task { await store.downloadManager.refreshAvailability() }
+                }
         }
         .defaultSize(width: 1280, height: 780)
         .windowToolbarStyle(.unified)

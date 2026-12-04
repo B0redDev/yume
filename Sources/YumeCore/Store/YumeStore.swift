@@ -69,6 +69,7 @@ public final class YumeStore {
     public var repoSyncError: String?
     public var installingKeys: Set<String> = []
     public var extensionActionError: String?
+    public var downloadRelinkError: String?
 
     // Manga Catalog
     public var catalogItems: [MangaSummary] = []
@@ -94,6 +95,7 @@ public final class YumeStore {
     public var activeReaderSession: ReaderSession?
     public private(set) var resumingMangaId: String? = nil
 
+    public let sourcePreferences: SourcePreferenceStore
     private let metadataCache: MetadataDiskCache
     private var runtimeCache: [String: JSExtensionRuntime] = [:]
     private var headerCache: [String: (headers: [String: String], baseUrl: String, fetchedAt: Date)] = [:]
@@ -110,16 +112,22 @@ public final class YumeStore {
         downloadManager: DownloadManager? = nil,
         readingProgress: ReadingProgressStore? = nil,
         library: LibraryStore? = nil,
-        metadataCache: MetadataDiskCache? = nil
+        metadataCache: MetadataDiskCache? = nil,
+        sourcePreferences: SourcePreferenceStore? = nil
     ) {
         self.repositoryService = repositoryService
         self.downloadManager = downloadManager ?? DownloadManager()
         self.readingProgress = readingProgress ?? ReadingProgressStore()
         self.library = library ?? LibraryStore()
         self.metadataCache = metadataCache ?? MetadataDiskCache()
+        self.sourcePreferences = sourcePreferences ?? SourcePreferenceStore()
         self.repositories = repositoryService.loadRepositories()
         self.installedExtensions = repositoryService.loadInstalledExtensions()
         recomputeUpdatesAvailable()
+        self.downloadManager.runtimeProvider = { [weak self] sourceKey in
+            guard let self else { throw JSExtensionError.missingResult(source: sourceKey, method: "runtime") }
+            return try await MainActor.run { try self.runtime(for: sourceKey) }
+        }
     }
 
     // MARK: - Derived State
@@ -175,9 +183,14 @@ public final class YumeStore {
         !updatesAvailable.isEmpty
     }
 
+    /// The library entry shown in the inspector, also while it shows one of the entry's linked sources.
+    public var selectedLibraryEntryId: String? {
+        selectedManga.flatMap { library.entry(containing: $0.id)?.id }
+    }
+
     public var filteredLibraryEntries: [LibraryEntry] {
         guard case .library(let filter) = selection else { return [] }
-        return library.filteredEntries(filter: filter, query: librarySearchQuery)
+        return library.filteredEntries(filter: filter, query: librarySearchQuery, keeping: selectedLibraryEntryId)
     }
 
     public var resumeLibraryEntries: [LibraryEntry] {
@@ -204,6 +217,9 @@ public final class YumeStore {
     public func startup() async {
         guard !hasStarted else { return }
         hasStarted = true
+
+        // Runtimes are loaded by `init`, so the restored queue can start now; the network sync below can be slow.
+        downloadManager.startRestoredQueue()
 
         await syncRepositories()
 
@@ -379,9 +395,33 @@ public final class YumeStore {
             throw JSExtensionError.missingResult(source: sourceKey, method: "init")
         }
         let script = try repositoryService.loadScript(for: ext)
-        let rt = try JSExtensionRuntime(installedExtension: ext, scriptSource: script)
+        let rt = try JSExtensionRuntime(installedExtension: ext, scriptSource: script, preferences: sourcePreferences)
         runtimeCache[sourceKey] = rt
         return rt
+    }
+
+    public func sourcePreferenceList(for sourceKey: String) throws -> SourcePreferenceList {
+        try runtime(for: sourceKey).preferenceList
+    }
+
+    public func setSourcePreference(
+        _ value: SourcePreferenceValue,
+        for descriptor: SourcePreferenceDescriptor,
+        source sourceKey: String
+    ) {
+        guard sourcePreferences.set(value, for: descriptor, source: sourceKey) else { return }
+        sourcePreferencesDidChange(sourceKey)
+    }
+
+    public func resetSourcePreferences(_ descriptors: [SourcePreferenceDescriptor], source sourceKey: String) {
+        sourcePreferences.reset(descriptors, source: sourceKey)
+        sourcePreferencesDidChange(sourceKey)
+    }
+
+    /// Headers are cached for 30 minutes and an adapter may read preferences at construction: drop both.
+    private func sourcePreferencesDidChange(_ sourceKey: String) {
+        invalidateHeaderCache(for: sourceKey)
+        runtimeCache.removeValue(forKey: sourceKey)
     }
 
     public func cachedHeaders(for sourceKey: String) async -> (headers: [String: String], baseUrl: String) {
@@ -395,7 +435,10 @@ public final class YumeStore {
         }
         let baseUrl = rt.installedExtension.baseUrl
         let headers = await rt.getHeaders()
-        headerCache[sourceKey] = (headers, baseUrl, Date())
+        // A preference change, update or removal during the await replaced the runtime: don't cache the stale result.
+        if runtimeCache[sourceKey] === rt {
+            headerCache[sourceKey] = (headers, baseUrl, Date())
+        }
         return (headers, baseUrl)
     }
 
@@ -759,9 +802,15 @@ public final class YumeStore {
             manga: manga,
             author: author,
             format: downloadManager.exportFormat
-        ) { [weak self] sourceKey in
-            guard let self else { throw JSExtensionError.missingResult(source: sourceKey, method: "runtime") }
-            return try await MainActor.run { try self.runtime(for: sourceKey) }
+        )
+    }
+
+    public func relinkDownload(_ record: LocalDownloadRecord, to url: URL) async {
+        do {
+            try await downloadManager.relink(recordId: record.id, to: url)
+            downloadRelinkError = nil
+        } catch {
+            downloadRelinkError = error.localizedDescription
         }
     }
 
@@ -880,7 +929,8 @@ public final class YumeStore {
     public func openChapterInReader(
         _ chapter: ChapterInfo,
         manga: MangaSummary,
-        allChapters: [ChapterInfo]
+        allChapters: [ChapterInfo],
+        startPage: Int? = nil
     ) {
         let sourceChapters = allChapters.isEmpty ? [chapter] : allChapters
         let entries = sourceChapters.map { ch in
@@ -896,15 +946,20 @@ public final class YumeStore {
             )
         }
         let ordered = ReaderChapterOrdering.normalizeReadingOrder(entries)
-        let activeIndex = ordered.firstIndex(where: { $0.chapterUrl == chapter.url }) ?? 0
-        library.markReadActivity(for: manga.id)
+        let found = ordered.firstIndex(where: { $0.chapterUrl == chapter.url })
+        let activeIndex = found ?? 0
+        // Not found: no target, since the fallback index would be the wrong chapter.
+        let target = found.flatMap { index in startPage.map { ReaderPageTarget(chapterId: ordered[index].id, pageIndex: $0) } }
+        // A bookmark visit must not reorder "Continue reading" or promote a plan-to-read entry.
+        if startPage == nil { library.markReadActivity(for: manga.id) }
         library.markChaptersSeen(for: manga.id)
         activeReaderSession = ReaderSession(
             seriesTitle: manga.name,
             seriesKey: manga.id,
             manga: manga,
             chapters: ordered,
-            activeChapterIndex: activeIndex
+            activeChapterIndex: activeIndex,
+            initialTarget: target
         )
     }
 
@@ -952,7 +1007,7 @@ public final class YumeStore {
         let localRecords = downloadManager.localRecords.filter {
             $0.sourceKey == manga.sourceKey
                 && $0.mangaTitle == manga.name
-                && FileManager.default.fileExists(atPath: $0.outputPath)
+                && downloadManager.isAvailable($0)
         }
         if !localRecords.isEmpty {
             let sorted = ReaderChapterOrdering.sortLocalRecordsForReading(localRecords)
@@ -969,10 +1024,10 @@ public final class YumeStore {
         selectManga(manga)
     }
 
-    public func openLocalRecordInReader(_ record: LocalDownloadRecord) {
+    public func openLocalRecordInReader(_ record: LocalDownloadRecord, startPage: Int? = nil) {
         let seriesRecords = downloadManager.localRecords.filter {
             $0.mangaTitle == record.mangaTitle
-                && (FileManager.default.fileExists(atPath: $0.outputPath) || $0.id == record.id)
+                && (downloadManager.isAvailable($0) || $0.id == record.id)
         }
         let sorted = ReaderChapterOrdering.sortLocalRecordsForReading(
             seriesRecords.isEmpty ? [record] : seriesRecords
@@ -989,13 +1044,16 @@ public final class YumeStore {
                 localRecord: rec
             )
         }
-        let activeIndex = sorted.firstIndex(where: { $0.id == record.id }) ?? 0
+        let found = sorted.firstIndex(where: { $0.id == record.id })
+        let activeIndex = found ?? 0
+        let target = found.flatMap { index in startPage.map { ReaderPageTarget(chapterId: entries[index].id, pageIndex: $0) } }
         activeReaderSession = ReaderSession(
             seriesTitle: record.mangaTitle,
             seriesKey: "\(record.sourceKey)::\(record.mangaTitle)",
             manga: nil,
             chapters: entries,
-            activeChapterIndex: activeIndex
+            activeChapterIndex: activeIndex,
+            initialTarget: target
         )
     }
 
@@ -1010,6 +1068,7 @@ public final class YumeStore {
         if let record = entry.localRecord {
             let url = URL(fileURLWithPath: record.outputPath)
             guard FileManager.default.fileExists(atPath: url.path) else {
+                downloadManager.markUnavailable(recordId: record.id)
                 throw ChapterReaderError.fileNotFound(url.path)
             }
             switch record.format {

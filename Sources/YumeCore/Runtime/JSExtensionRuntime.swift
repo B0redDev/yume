@@ -25,7 +25,9 @@ public final class JSExtensionRuntime: @unchecked Sendable {
     private let session: URLSession
     private let domBridge = JSDOMBridge()
     private var context: JSContext?
-    private var preferenceDefaults: [String: Any] = [:]
+    private let preferences: SourcePreferenceStore
+    public private(set) var preferenceList: SourcePreferenceList = .empty
+    private var descriptorsByKey: [String: SourcePreferenceDescriptor] = [:]
     private var requestSeq: Int = 0
 
     private static let defaultUserAgent =
@@ -34,9 +36,11 @@ public final class JSExtensionRuntime: @unchecked Sendable {
     public init(
         installedExtension: InstalledExtension,
         scriptSource: String,
-        session: URLSession? = nil
+        session: URLSession? = nil,
+        preferences: SourcePreferenceStore = SourcePreferenceStore()
     ) throws {
         self.installedExtension = installedExtension
+        self.preferences = preferences
         self.queue = DispatchQueue(label: "dev.yume.js.\(installedExtension.uniqueKey)")
         if let session {
             self.session = session
@@ -113,9 +117,9 @@ public final class JSExtensionRuntime: @unchecked Sendable {
                 return
             }
 
-            // Cache default preference values declared by `getSourcePreferences()` so `SharedPreferences.get(...)` works automatically.
+            // Descriptors declared by `getSourcePreferences()` drive the typed defaults seen by `SharedPreferences.get(...)`.
             lastException = nil
-            if let prefsVal = ctx.evaluateScript("""
+            let prefsJSON = ctx.evaluateScript("""
             (() => {
                 try {
                     if (typeof extention.getSourcePreferences === 'function') {
@@ -124,12 +128,10 @@ public final class JSExtensionRuntime: @unchecked Sendable {
                 } catch (_) {}
                 return "[]";
             })()
-            """),
-               let str = prefsVal.toString(),
-               let data = str.data(using: .utf8),
-               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-                self.preferenceDefaults = Self.extractPreferenceDefaults(from: arr)
-            }
+            """)?.toString() ?? "[]"
+            let rawPreferences = try? JSONSerialization.jsonObject(with: Data(prefsJSON.utf8), options: [.fragmentsAllowed])
+            self.preferenceList = SourcePreferenceList.parse(rawPreferences)
+            self.descriptorsByKey = Dictionary(uniqueKeysWithValues: preferenceList.descriptors.map { ($0.key, $0) })
             lastException = nil
             self.context = ctx
         }
@@ -138,39 +140,13 @@ public final class JSExtensionRuntime: @unchecked Sendable {
         }
     }
 
-    private static func extractPreferenceDefaults(from prefs: [[String: Any]]) -> [String: Any] {
-        var defaults: [String: Any] = [:]
-        for item in prefs {
-            guard let key = item["key"] as? String else { continue }
-            if let listPref = item["listPreference"] as? [String: Any],
-               let entries = listPref["entryValues"] as? [Any] {
-                let idx = listPref["valueIndex"] as? Int ?? 0
-                if idx >= 0 && idx < entries.count {
-                    defaults[key] = entries[idx]
-                }
-            } else if let multi = item["multiSelectListPreference"] as? [String: Any] {
-                defaults[key] = multi["values"] as? [Any] ?? []
-            } else if let edit = item["editTextPreference"] as? [String: Any] {
-                defaults[key] = edit["value"] as? String ?? ""
-            } else if let sw = item["switchPreferenceCompat"] as? [String: Any] {
-                defaults[key] = sw["value"] as? Bool ?? false
-            } else if let cb = item["checkBoxPreference"] as? [String: Any] {
-                defaults[key] = cb["value"] as? Bool ?? false
-            }
-        }
-        return defaults
-    }
-
     private func registerPreferencesBridge(in ctx: JSContext) {
         let sourceKey = installedExtension.uniqueKey
-        let prefPrefix = "yume.ext.\(sourceKey)."
 
         let getPref: @convention(block) (String, JSValue?) -> Any = { [weak self] key, fallback in
-            if let stored = UserDefaults.standard.object(forKey: prefPrefix + key) {
-                return stored
-            }
-            if let def = self?.preferenceDefaults[key] {
-                return def
+            if let self,
+               let value = self.preferences.scriptValue(source: sourceKey, key: key, descriptor: self.descriptorsByKey[key]) {
+                return value
             }
             if let fallback, !fallback.isUndefined, !fallback.isNull, let obj = fallback.toObject() {
                 return obj
@@ -179,17 +155,12 @@ public final class JSExtensionRuntime: @unchecked Sendable {
         }
 
         let getPrefStr: @convention(block) (String, String) -> String = { [weak self] key, defaultVal in
-            if let stored = UserDefaults.standard.string(forKey: prefPrefix + key) {
-                return stored
-            }
-            if let def = self?.preferenceDefaults[key] as? String {
-                return def
-            }
-            return defaultVal
+            guard let self else { return defaultVal }
+            return self.preferences.scriptString(source: sourceKey, key: key, descriptor: self.descriptorsByKey[key]) ?? defaultVal
         }
 
-        let setPrefStr: @convention(block) (String, String) -> Void = { key, value in
-            UserDefaults.standard.set(value, forKey: prefPrefix + key)
+        let setPrefStr: @convention(block) (String, String) -> Void = { [weak self] key, value in
+            self?.preferences.setScriptString(value, source: sourceKey, key: key)
         }
 
         ctx.setObject(getPref, forKeyedSubscript: "__yume_pref_get" as NSString)

@@ -6,8 +6,8 @@ Yume is a native macOS app for browsing manga sources, reading chapters, and sav
 
 - Browse and search manga from [Yume Library](https://github.com/B0redDev/yume-sources) and other Mangayomi-compatible catalogs. JavaScript extensions run locally and update independently of the app.
 - See each series once under **All sources**, even when several sources or languages offer it, and pick the source to read from. A title in your library can move to another source and keep its reading progress.
-- Organize titles in your library, resume reading, and read downloaded chapters offline.
-- Download chapters concurrently and export CBZ files with ComicInfo metadata, PDFs, or image folders.
+- Organize titles in your library, see which saved series have new chapters, resume reading, and read downloaded chapters offline.
+- Download chapters concurrently and export CBZ files with ComicInfo metadata, PDFs, or image folders. The queue picks up again after a relaunch.
 - Open **Yume → Settings** (`⌘,`) to preview reader defaults and choose the download folder, format, and concurrency.
 - Use Yume in English or Italian. It follows the macOS app language and falls back to English. To change it, go to **System Settings → General → Language & Region → Applications**, then reopen Yume.
 

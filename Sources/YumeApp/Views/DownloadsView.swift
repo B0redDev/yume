@@ -36,6 +36,7 @@ struct DownloadsView: View {
         .onAppear {
             if dm.activeCount > 0 { tab = .queue }
         }
+        .task { await dm.refreshAvailability() }
         .toolbar {
             ToolbarItemGroup(placement: .automatic) {
                 Picker(L10n.text("View"), selection: $tab) {
@@ -106,8 +107,11 @@ struct DownloadsView: View {
                 ? "\(L10n.text("\(dm.downloadingCount) active")) · \(dm.formattedAggregateSpeed)"
                 : L10n.text("Queue idle")
         case .downloaded:
-            let bytes = dm.localRecords.reduce(Int64(0)) { $0 + $1.fileSizeBytes }
-            return "\(L10n.text("\(dm.localRecords.count) chapters")) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+            let available = dm.localRecords.filter(dm.isAvailable)
+            let bytes = available.reduce(Int64(0)) { $0 + $1.fileSizeBytes }
+            let summary = "\(L10n.text("\(available.count) chapters")) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+            guard !dm.unavailableRecordIds.isEmpty else { return summary }
+            return "\(summary) · \(L10n.text("\(dm.unavailableRecordIds.count) unavailable"))"
         }
     }
 }
@@ -200,9 +204,7 @@ private struct DownloadTaskRow: View {
 
                 case .failed:
                     Button(L10n.text("Retry")) {
-                        dm.retry(taskId: item.id) { key in
-                            try await MainActor.run { try store.runtime(for: key) }
-                        }
+                        dm.retry(taskId: item.id)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -252,11 +254,13 @@ private struct DownloadTaskRow: View {
 private struct DownloadedSeries: Identifiable {
     let title: String
     let records: [LocalDownloadRecord]
+    let availableBytes: Int64
+    let unavailableCount: Int
 
     var id: String { title }
 
     var formattedSize: String {
-        ByteCountFormatter.string(fromByteCount: records.reduce(0) { $0 + $1.fileSizeBytes }, countStyle: .file)
+        ByteCountFormatter.string(fromByteCount: availableBytes, countStyle: .file)
     }
 }
 
@@ -270,8 +274,17 @@ private struct DownloadedSeriesView: View {
     ]
 
     private var series: [DownloadedSeries] {
-        Dictionary(grouping: store.downloadManager.localRecords, by: \.mangaTitle)
-            .map { DownloadedSeries(title: $0.key, records: ReaderChapterOrdering.sortLocalRecordsForReading($0.value)) }
+        let manager = store.downloadManager
+        return Dictionary(grouping: manager.localRecords, by: \.mangaTitle)
+            .map { title, records in
+                let available = records.filter(manager.isAvailable)
+                return DownloadedSeries(
+                    title: title,
+                    records: ReaderChapterOrdering.sortLocalRecordsForReading(records),
+                    availableBytes: available.reduce(0) { $0 + $1.fileSizeBytes },
+                    unavailableCount: records.count - available.count
+                )
+            }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
@@ -325,6 +338,17 @@ private struct DownloadedSeriesView: View {
                 maxPixelSize: 400
             )
             .aspectRatio(180.0 / 256.0, contentMode: .fit)
+            .overlay(alignment: .topTrailing) {
+                if item.unavailableCount > 0 {
+                    CoverBadge(
+                        systemImage: "exclamationmark.triangle.fill",
+                        text: "\(item.unavailableCount)",
+                        tint: .orange,
+                        label: L10n.text("\(item.unavailableCount) unavailable")
+                    )
+                    .padding(7)
+                }
+            }
 
             Text(item.title)
                 .font(.system(size: 12.5, weight: .semibold))
@@ -344,12 +368,20 @@ private struct DownloadedSeriesView: View {
         List(item.records) { record in
             DownloadedChapterRow(record: record, store: store)
                 .contextMenu {
+                    let available = store.downloadManager.isAvailable(record)
+                    if !available {
+                        Button(L10n.text("Relink file…")) {
+                            RelinkAction.run(record, store: store)
+                        }
+                    }
                     Button(L10n.text("Read in Yume")) {
                         store.openLocalRecordInReader(record)
                     }
+                    .disabled(!available)
                     Button(L10n.text("Open with default app")) {
                         NSWorkspace.shared.open(URL(fileURLWithPath: record.outputPath))
                     }
+                    .disabled(!available)
                     Divider()
                     fileActions([record])
                 }
@@ -360,9 +392,11 @@ private struct DownloadedSeriesView: View {
 
     @ViewBuilder
     private func fileActions(_ records: [LocalDownloadRecord]) -> some View {
+        let available = records.filter(store.downloadManager.isAvailable)
         Button(L10n.text("Show in Finder")) {
-            NSWorkspace.shared.activateFileViewerSelecting(records.map { URL(fileURLWithPath: $0.outputPath) })
+            NSWorkspace.shared.activateFileViewerSelecting(available.map { URL(fileURLWithPath: $0.outputPath) })
         }
+        .disabled(available.isEmpty)
         Divider()
         Button(L10n.text("Remove from list")) {
             for record in records {
@@ -370,8 +404,9 @@ private struct DownloadedSeriesView: View {
             }
         }
         Button(L10n.text("Move to Trash…"), role: .destructive) {
-            pendingTrash = records
+            pendingTrash = available
         }
+        .disabled(available.isEmpty)
     }
 
     /// Records saved before covers were stored fall back to the library entry of the same series.
@@ -411,11 +446,12 @@ private struct DownloadedChapterRow: View {
     let store: YumeStore
 
     var body: some View {
+        let available = store.downloadManager.isAvailable(record)
         let progress = store.readingProgress.progress(for: record.id)
         HStack(spacing: 12) {
-            Image(systemName: iconName)
+            Image(systemName: available ? iconName : "exclamationmark.triangle.fill")
                 .font(.system(size: 16))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(available ? Color.accentColor : .orange)
                 .frame(width: 24)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -428,11 +464,16 @@ private struct DownloadedChapterRow: View {
                     Text("·")
                     Text(record.format.displayName)
                     Text("·")
-                    Text(L10n.text("\(record.pageCount) pages"))
-                        .monospacedDigit()
-                    Text("·")
-                    Text(record.formattedSize)
-                        .monospacedDigit()
+                    if available {
+                        Text(L10n.text("\(record.pageCount) pages"))
+                            .monospacedDigit()
+                        Text("·")
+                        Text(record.formattedSize)
+                            .monospacedDigit()
+                    } else {
+                        Text(L10n.text("File missing"))
+                            .foregroundStyle(.orange)
+                    }
                     if let progress {
                         Text("·")
                         if progress.isCompleted {
@@ -450,16 +491,25 @@ private struct DownloadedChapterRow: View {
 
             Spacer()
 
-            Button(L10n.text("Read now")) {
-                store.openLocalRecordInReader(record)
+            if available {
+                Button(L10n.text("Read now")) {
+                    store.openLocalRecordInReader(record)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            } else {
+                Button(L10n.text("Relink file…")) {
+                    RelinkAction.run(record, store: store)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
+        .help(available ? "" : record.outputPath)
         .onTapGesture(count: 2) {
-            store.openLocalRecordInReader(record)
+            if available { store.openLocalRecordInReader(record) }
         }
     }
 

@@ -8,6 +8,13 @@ struct SidebarView: View {
         List(selection: $store.selection) {
             Section(L10n.text("Library")) {
                 row(.library(.all), title: L10n.text("All manga"), icon: "books.vertical", count: store.library.entries.count)
+                row(
+                    .library(.newChapters),
+                    title: LibraryFilter.newChapters.displayName,
+                    icon: "sparkles",
+                    count: store.library.newChapterEntryCount,
+                    emphasized: true
+                )
                 ForEach(LibraryCategory.allCases) { category in
                     row(
                         .library(LibraryFilter(category)),
@@ -23,12 +30,7 @@ struct SidebarView: View {
                             Text(L10n.text("Downloads"))
                             Spacer()
                             if store.downloadManager.activeCount > 0 {
-                                Text("\(store.downloadManager.activeCount)")
-                                    .font(.caption2.weight(.semibold).monospacedDigit())
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1.5)
-                                    .background(Color.accentColor, in: Capsule())
-                                    .foregroundStyle(.white)
+                                countBadge(store.downloadManager.activeCount)
                             } else if !store.downloadManager.localRecords.isEmpty {
                                 countText(store.downloadManager.localRecords.count)
                             }
@@ -118,14 +120,18 @@ struct SidebarView: View {
         }
     }
 
-    private func row(_ selection: SidebarSelection, title: String, icon: String, count: Int) -> some View {
+    private func row(_ selection: SidebarSelection, title: String, icon: String, count: Int, emphasized: Bool = false) -> some View {
         NavigationLink(value: selection) {
             Label {
                 HStack {
                     Text(title)
                     Spacer()
                     if count > 0 {
-                        countText(count)
+                        if emphasized {
+                            countBadge(count)
+                        } else {
+                            countText(count)
+                        }
                     }
                 }
             } icon: {
@@ -138,6 +144,15 @@ struct SidebarView: View {
         Text("\(count)")
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
+    }
+
+    private func countBadge(_ count: Int) -> some View {
+        Text("\(count)")
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Color.accentColor, in: Capsule())
+            .foregroundStyle(.white)
     }
 
     private var transferStatusStrip: some View {

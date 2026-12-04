@@ -29,6 +29,23 @@ struct LibrarySourceTests {
         #expect(library.entry(for: italian.id)?.newChapterCount == 0)
     }
 
+    @Test func openingASeriesKeepsItInTheNewChaptersListUntilTheInspectorCloses() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try await makeStore(details: [:])
+        store.library.add(italian)
+        store.library.updateMetadata(for: italian, chapterCount: 120)
+        store.library.updateMetadata(for: italian, chapterCount: 123)
+        store.selection = .library(.newChapters)
+        #expect(store.filteredLibraryEntries.map(\.id) == [italian.id])
+
+        store.selectLibraryEntry(try #require(store.library.entry(for: italian.id)))
+        #expect(store.library.entry(for: italian.id)?.newChapterCount == 0, "opening a series marks it seen")
+        #expect(store.filteredLibraryEntries.map(\.id) == [italian.id], "but it stays listed while it is open")
+
+        store.clearSelection()
+        #expect(store.filteredLibraryEntries.isEmpty)
+    }
+
     @Test func migrationKeepsOneEntryAndLinksTheOldSource() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = LibraryStore(baseDirectory: directory)

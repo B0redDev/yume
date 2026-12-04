@@ -94,7 +94,7 @@ struct ReaderScrubberView: View {
                     let page = pageIndex(forX: location.x, inWidth: width)
                     hoverLocationX = min(max(0, location.x), width)
                     hoveredPageIndex = page
-                    if viewModel.currentChapter?.isDownloaded == true {
+                    if viewModel.currentChapter.map(viewModel.isAvailableOffline) == true {
                         viewModel.ensurePageLoaded(page)
                     }
                 case .ended:

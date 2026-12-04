@@ -46,10 +46,14 @@ final class ReaderViewModel {
     private var hudHideTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var didStart = false
+    private var pendingTarget: ReaderPageTarget?
 
     init(store: YumeStore, session: ReaderSession) {
         self.store = store
-        self.session = session
+        self.pendingTarget = session.initialTarget
+        var cleared = session
+        cleared.initialTarget = nil     // the session in `store.activeReaderSession` must not replay it
+        self.session = cleared
     }
 
     // MARK: - Preferences
@@ -105,6 +109,10 @@ final class ReaderViewModel {
 
     var currentChapter: ReaderChapterEntry? {
         session.activeChapter
+    }
+
+    func isAvailableOffline(_ entry: ReaderChapterEntry) -> Bool {
+        entry.localRecord.map(store.downloadManager.isAvailable) ?? false
     }
 
     var hasPreviousChapter: Bool {
@@ -232,6 +240,8 @@ final class ReaderViewModel {
     func openChapter(at index: Int, startAtEnd: Bool = false) {
         guard session.chapters.indices.contains(index) else { return }
 
+        if pendingTarget?.chapterId != session.chapters[index].id { pendingTarget = nil }
+
         chapterLoadTask?.cancel()
         pageTasks.values.forEach { $0.cancel() }
         pageTasks.removeAll()
@@ -265,25 +275,25 @@ final class ReaderViewModel {
                 self.pages = loaded
                 self.isLoadingChapter = false
 
-                let initialPage: Int
-                if startAtEnd {
-                    initialPage = max(0, loaded.count - 1)
-                } else if let saved = store.readingProgress.progress(for: entry.id),
-                          !saved.isCompleted,
-                          saved.lastPageIndex < loaded.count {
-                    initialPage = max(0, saved.lastPageIndex)
-                } else {
-                    initialPage = 0
-                }
+                let resolution = ReaderStartPage.resolve(
+                    pageCount: loaded.count,
+                    chapterId: entry.id,
+                    startAtEnd: startAtEnd,
+                    target: self.pendingTarget,
+                    saved: store.readingProgress.progress(for: entry.id)
+                )
+                if resolution.targetApplied { self.pendingTarget = nil }
 
-                self.currentPageIndex = initialPage
+                self.currentPageIndex = resolution.pageIndex
                 if self.layoutMode == .webtoon {
-                    self.webtoonScrollTarget = initialPage
+                    self.webtoonScrollTarget = resolution.pageIndex
                 }
 
-                self.ensurePagesLoadedAround(initialPage)
-                self.persistProgress()
+                self.ensurePagesLoadedAround(resolution.pageIndex)
+                // Opening a bookmark is a visit: saving here would move "Continue reading" and could mark the chapter read.
+                if !resolution.targetApplied { self.persistProgress() }
                 self.resetAutoHideTimer()
+                if resolution.targetWasClamped { self.showToast(L10n.text("That page is no longer in this chapter.")) }
             } catch is CancellationError {
                 return
             } catch {

@@ -66,6 +66,22 @@
 			<string>%lld sources</string>
 		</dict>
 	</dict>
+	<key>%lld unavailable</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld unavailable</string>
+			<key>other</key>
+			<string>%lld unavailable</string>
+		</dict>
+	</dict>
 	<key>Available from %lld sources</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

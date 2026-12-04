@@ -30,6 +30,7 @@ public enum LibraryFilter: String, Hashable, Identifiable, CaseIterable, Sendabl
     case reading
     case planToRead
     case completed
+    case newChapters
 
     public var id: String { rawValue }
 
@@ -47,15 +48,17 @@ public enum LibraryFilter: String, Hashable, Identifiable, CaseIterable, Sendabl
         case .reading: return LibraryCategory.reading.displayName
         case .planToRead: return LibraryCategory.planToRead.displayName
         case .completed: return LibraryCategory.completed.displayName
+        case .newChapters: return L10n.text("New chapters")
         }
     }
 
-    public func matches(_ category: LibraryCategory) -> Bool {
+    public func matches(_ entry: LibraryEntry) -> Bool {
         switch self {
         case .all: return true
-        case .reading: return category == .reading
-        case .planToRead: return category == .planToRead
-        case .completed: return category == .completed
+        case .reading: return entry.category == .reading
+        case .planToRead: return entry.category == .planToRead
+        case .completed: return entry.category == .completed
+        case .newChapters: return entry.newChapterCount > 0
         }
     }
 }
@@ -281,6 +284,11 @@ public final class LibraryStore {
         entries.reduce(0) { $0 + ($1.category == category ? 1 : 0) }
     }
 
+    /// Saved series with chapters the user hasn't seen yet.
+    public var newChapterEntryCount: Int {
+        entries.reduce(0) { $0 + (LibraryFilter.newChapters.matches($1) ? 1 : 0) }
+    }
+
     public func markReadActivity(for mangaId: String) {
         guard let idx = indexById[mangaId] else { return }
         entries[idx].lastReadAt = Date()
@@ -290,11 +298,12 @@ public final class LibraryStore {
         persistEntries()
     }
 
-    public func filteredEntries(filter: LibraryFilter, query: String) -> [LibraryEntry] {
+    public func filteredEntries(filter: LibraryFilter, query: String, keeping keptId: String? = nil) -> [LibraryEntry] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         let filtered = entries.filter { entry in
-            guard filter.matches(entry.category) else { return false }
+            // Opening a series marks it seen; it stays listed under the inspector until it is closed.
+            guard filter.matches(entry) || (filter == .newChapters && entry.id == keptId) else { return false }
             if !q.isEmpty {
                 let m = entry.manga
                 return m.name.lowercased().contains(q)

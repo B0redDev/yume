@@ -126,7 +126,7 @@ struct MangaReaderView: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
-                    if viewModel.currentChapter?.isDownloaded == true {
+                    if viewModel.currentChapter.map(viewModel.isAvailableOffline) == true {
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(.green)
@@ -379,7 +379,7 @@ struct MangaReaderView: View {
                         .lineLimit(1)
 
                     HStack(spacing: 6) {
-                        if entry.isDownloaded {
+                        if viewModel.isAvailableOffline(entry) {
                             Label(L10n.text("Available offline"), systemImage: "arrow.down.circle.fill")
                                 .foregroundStyle(.green)
                         }

@@ -79,6 +79,16 @@ struct MainSplitView: View {
         .onChange(of: store.languageFilter) { _, _ in
             store.handleLanguageFilterChange()
         }
+        .alert(
+            L10n.text("Couldn't relink the chapter"),
+            isPresented: Binding(
+                get: { store.downloadRelinkError != nil },
+                set: { if !$0 { store.downloadRelinkError = nil } }
+            )
+        ) {
+        } message: {
+            Text(store.downloadRelinkError ?? "")
+        }
     }
 
     @ViewBuilder

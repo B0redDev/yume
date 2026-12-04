@@ -158,4 +158,72 @@ final class LibraryStoreTests: XCTestCase {
         let resume = library.resumeEntries(readingProgress: progressStore, limit: 3)
         XCTAssertEqual(resume.map(\.id), [seriesA.id, seriesB.id])
     }
+
+    func testNewChaptersFilterListsSeriesWithUnseenChapters() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yume_lib_news_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suiteName = "yume.library.news.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(baseDirectory: tempDir, userDefaults: defaults)
+        let berserk = makeManga(idSuffix: "berserk", name: "Berserk", author: "Kentaro Miura")
+        let atelier = makeManga(idSuffix: "atelier", name: "Atelier", author: "Shirahama")
+        let monster = makeManga(idSuffix: "monster", name: "Monster", author: "Urasawa")
+        let fresh = makeManga(idSuffix: "fresh", name: "Dandadan")
+
+        store.add(berserk, category: .reading)
+        Thread.sleep(forTimeInterval: 0.02)
+        store.add(atelier, category: .planToRead)
+        Thread.sleep(forTimeInterval: 0.02)
+        store.add(monster, category: .completed)
+        store.add(fresh, category: .reading)  // never counted: no baseline, so nothing is new
+
+        for manga in [berserk, atelier, monster] { store.updateMetadata(for: manga, chapterCount: 10) }
+        store.updateMetadata(for: berserk, chapterCount: 12)
+        store.updateMetadata(for: monster, chapterCount: 11)
+
+        XCTAssertEqual(store.newChapterEntryCount, 2)
+        store.sortOrder = .title
+        XCTAssertEqual(store.filteredEntries(filter: .newChapters, query: "").map(\.manga.name), ["Berserk", "Monster"],
+                       "every category, but neither the unchanged nor the never-counted series")
+        XCTAssertEqual(store.filteredEntries(filter: .newChapters, query: "urasawa").map(\.manga.name), ["Monster"])
+        store.sortOrder = .dateAdded
+        XCTAssertEqual(store.filteredEntries(filter: .newChapters, query: "").map(\.manga.name), ["Monster", "Berserk"])
+
+        store.markChaptersSeen(for: berserk.id)
+        XCTAssertEqual(store.newChapterEntryCount, 1)
+        XCTAssertEqual(store.filteredEntries(filter: .newChapters, query: "").map(\.manga.name), ["Monster"])
+    }
+
+    func testKeptEntryStaysListedOnlyInTheNewChaptersFilter() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yume_lib_kept_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suiteName = "yume.library.kept.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(baseDirectory: tempDir, userDefaults: defaults)
+        let berserk = makeManga(idSuffix: "berserk", name: "Berserk")
+        let monster = makeManga(idSuffix: "monster", name: "Monster")
+        store.add(berserk, category: .reading)
+        store.add(monster, category: .completed)
+        for manga in [berserk, monster] {
+            store.updateMetadata(for: manga, chapterCount: 10)
+            store.updateMetadata(for: manga, chapterCount: 12)
+        }
+        store.sortOrder = .title
+
+        store.markChaptersSeen(for: monster.id)  // what opening the series does
+        XCTAssertEqual(store.filteredEntries(filter: .newChapters, query: "").map(\.manga.name), ["Berserk"])
+        XCTAssertEqual(store.filteredEntries(filter: .newChapters, query: "", keeping: monster.id).map(\.manga.name), ["Berserk", "Monster"])
+        XCTAssertEqual(store.filteredEntries(filter: .reading, query: "", keeping: monster.id).map(\.manga.name), ["Berserk"],
+                       "keeping is for the new chapters list only")
+    }
 }

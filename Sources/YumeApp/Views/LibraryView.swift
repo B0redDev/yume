@@ -12,9 +12,13 @@ struct LibraryView: View {
         GridItem(.adaptive(minimum: 260, maximum: 380), spacing: 12, alignment: .top)
     ]
 
+    private var isSearching: Bool {
+        !store.librarySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var showsResumeStrip: Bool {
         store.selection == .library(.all)
-            && store.librarySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !isSearching
             && !store.resumeLibraryEntries.isEmpty
     }
 
@@ -32,16 +36,24 @@ struct LibraryView: View {
                     .buttonStyle(.borderedProminent)
                 }
             } else if store.filteredLibraryEntries.isEmpty {
-                ContentUnavailableView {
-                    Label(L10n.text("No manga found"), systemImage: "magnifyingglass")
-                } description: {
-                    Text(L10n.text("No titles match the current filters."))
-                } actions: {
-                    Button(L10n.text("Show all")) {
-                        store.selection = .library(.all)
-                        store.librarySearchQuery = ""
+                if store.selection == .library(.newChapters) && !isSearching {
+                    ContentUnavailableView {
+                        Label(L10n.text("No new chapters"), systemImage: "sparkles")
+                    } description: {
+                        Text(L10n.text("New chapters of the series in your library will show up here."))
                     }
-                    .buttonStyle(.bordered)
+                } else {
+                    ContentUnavailableView {
+                        Label(L10n.text("No manga found"), systemImage: "magnifyingglass")
+                    } description: {
+                        Text(L10n.text("No titles match the current filters."))
+                    } actions: {
+                        Button(L10n.text("Show all")) {
+                            store.selection = .library(.all)
+                            store.librarySearchQuery = ""
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
             } else {
                 ScrollView {
@@ -162,10 +174,7 @@ struct LibraryView: View {
         }
     }
 
-    /// The entry shown in the inspector, also while it shows one of the entry's linked sources.
-    private var selectedEntryId: String? {
-        store.selectedManga.flatMap { store.library.entry(containing: $0.id)?.id }
-    }
+    private var selectedEntryId: String? { store.selectedLibraryEntryId }
 
     private func toggleSelection(for entry: LibraryEntry) {
         if selectedEntryId == entry.id {

@@ -124,8 +124,6 @@ public struct ReaderChapterEntry: Identifiable, Hashable, Sendable {
     public let scanlator: String?
     public let localRecord: LocalDownloadRecord?
 
-    public var isDownloaded: Bool { localRecord != nil }
-
     public init(
         sourceKey: String,
         sourceName: String,
@@ -189,6 +187,47 @@ public enum ReaderChapterOrdering {
     }
 }
 
+/// One-shot request to open a chapter on a page; never persisted.
+public struct ReaderPageTarget: Hashable, Sendable {
+    public let chapterId: String
+    public let pageIndex: Int
+
+    public init(chapterId: String, pageIndex: Int) {
+        self.chapterId = chapterId
+        self.pageIndex = pageIndex
+    }
+}
+
+/// Target wins over everything for its own chapter, completed ones included.
+public enum ReaderStartPage {
+    public struct Resolution: Equatable, Sendable {
+        public let pageIndex: Int
+        public let targetApplied: Bool
+        public let targetWasClamped: Bool
+    }
+
+    public static func resolve(
+        pageCount: Int,
+        chapterId: String,
+        startAtEnd: Bool,
+        target: ReaderPageTarget?,
+        saved: ChapterReadingProgress?
+    ) -> Resolution {
+        let last = max(0, pageCount - 1)
+        if let target, target.chapterId == chapterId, pageCount > 0 {
+            let page = min(max(0, target.pageIndex), last)
+            return Resolution(pageIndex: page, targetApplied: true, targetWasClamped: page != target.pageIndex)
+        }
+        if startAtEnd {
+            return Resolution(pageIndex: last, targetApplied: false, targetWasClamped: false)
+        }
+        if let saved, !saved.isCompleted, saved.lastPageIndex < pageCount {
+            return Resolution(pageIndex: max(0, saved.lastPageIndex), targetApplied: false, targetWasClamped: false)
+        }
+        return Resolution(pageIndex: 0, targetApplied: false, targetWasClamped: false)
+    }
+}
+
 public struct ReaderSession: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let seriesTitle: String
@@ -196,6 +235,8 @@ public struct ReaderSession: Identifiable, Equatable, Sendable {
     public let manga: MangaSummary?
     public let chapters: [ReaderChapterEntry]
     public var activeChapterIndex: Int
+    /// Consumed once by the reader.
+    public var initialTarget: ReaderPageTarget?
 
     public init(
         id: UUID = UUID(),
@@ -203,7 +244,8 @@ public struct ReaderSession: Identifiable, Equatable, Sendable {
         seriesKey: String,
         manga: MangaSummary? = nil,
         chapters: [ReaderChapterEntry],
-        activeChapterIndex: Int
+        activeChapterIndex: Int,
+        initialTarget: ReaderPageTarget? = nil
     ) {
         self.id = id
         self.seriesTitle = seriesTitle
@@ -211,6 +253,7 @@ public struct ReaderSession: Identifiable, Equatable, Sendable {
         self.manga = manga
         self.chapters = chapters
         self.activeChapterIndex = chapters.isEmpty ? 0 : min(max(0, activeChapterIndex), chapters.count - 1)
+        self.initialTarget = initialTarget
     }
 
     public var activeChapter: ReaderChapterEntry? {
@@ -248,6 +291,15 @@ public struct ChapterReadingProgress: Codable, Hashable, Sendable {
         self.bookmarkedPages = bookmarkedPages
         self.updatedAt = updatedAt
     }
+}
+
+public struct SeriesBookmark: Identifiable, Hashable, Sendable {
+    public let chapterId: String
+    public let chapterName: String      // from the record: the chapter may no longer be listed
+    public let pageIndex: Int           // 0-based
+    public let totalPages: Int          // 0 when unknown
+    public let isChapterListed: Bool
+    public var id: String { "\(chapterId)#\(pageIndex)" }
 }
 
 @MainActor
@@ -402,6 +454,38 @@ public final class ReadingProgressStore {
 
     public func bookmarkedPages(for chapterId: String) -> [Int] {
         progressByChapterId[chapterId]?.bookmarkedPages ?? []
+    }
+
+    /// `chapterId` is `sourceKey::chapterUrl` for remote and downloaded sessions alike, but `seriesKey` differs
+    /// between them, so a record belongs by chapter id or, for chapters no longer listed, by `seriesKeys`.
+    public func bookmarks(inChapters listedChapterIds: [String], seriesKeys: Set<String>) -> [SeriesBookmark] {
+        let position = Dictionary(
+            listedChapterIds.enumerated().map { ($1, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return progressByChapterId.values
+            .filter { !$0.bookmarkedPages.isEmpty && (position[$0.chapterId] != nil || seriesKeys.contains($0.seriesKey)) }
+            .sorted { lhs, rhs in
+                switch (position[lhs.chapterId], position[rhs.chapterId]) {
+                case let (l?, r?): return l < r
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil):
+                    // chapterId breaks ties: ISO 8601 storage drops sub-seconds after a reload.
+                    return lhs.updatedAt != rhs.updatedAt ? lhs.updatedAt > rhs.updatedAt : lhs.chapterId < rhs.chapterId
+                }
+            }
+            .flatMap { record in
+                record.bookmarkedPages.sorted().map {
+                    SeriesBookmark(
+                        chapterId: record.chapterId,
+                        chapterName: record.chapterName,
+                        pageIndex: $0,
+                        totalPages: record.totalPages,
+                        isChapterListed: position[record.chapterId] != nil
+                    )
+                }
+            }
     }
 
     public func latestProgress(forSeriesKey seriesKey: String) -> ChapterReadingProgress? {

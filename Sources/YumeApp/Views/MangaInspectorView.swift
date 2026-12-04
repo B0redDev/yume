@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import YumeCore
 
+private enum ListMode { case chapters, bookmarks }
+
 struct MangaInspectorView: View {
     @Bindable var store: YumeStore
     @State private var cachedManga: MangaSummary?
@@ -11,6 +13,7 @@ struct MangaInspectorView: View {
     @State private var newestFirst = true
     @State private var selectedChapterIDs: Set<ChapterInfo.ID> = []
     @State private var sourcesMessage: String?
+    @State private var listMode: ListMode = .chapters
 
     private var activeDetail: MangaDetail? {
         store.selectedDetail ?? (store.selectedManga == nil ? cachedDetail : nil)
@@ -24,14 +27,23 @@ struct MangaInspectorView: View {
     var body: some View {
         Group {
             if let manga = store.selectedManga ?? cachedManga {
+                let bookmarks = seriesBookmarks(for: manga)
                 VStack(spacing: 0) {
                     inspectorHeader(for: manga)
                     Divider()
-                    if activeDetail?.chapters.isEmpty == false {
-                        chapterControls
+                    if !bookmarks.isEmpty {
+                        listModePicker(count: bookmarks.count)
                         Divider()
                     }
-                    chaptersList(for: manga)
+                    if listMode == .bookmarks && !bookmarks.isEmpty {
+                        bookmarksList(bookmarks, for: manga)
+                    } else {
+                        if activeDetail?.chapters.isEmpty == false {
+                            chapterControls
+                            Divider()
+                        }
+                        chaptersList(for: manga)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Color(nsColor: .windowBackgroundColor))
@@ -56,6 +68,7 @@ struct MangaInspectorView: View {
                     chapterQuery = ""
                     selectedChapterIDs = []
                     sourcesMessage = nil
+                    listMode = .chapters
                 }
                 cachedManga = newValue
                 cachedDetail = store.selectedDetail
@@ -420,6 +433,97 @@ struct MangaInspectorView: View {
         return newestFirst ? filtered : filtered.reversed()
     }
 
+    // Empty until chapters load, or every bookmark would read as "no longer listed".
+    private func seriesBookmarks(for manga: MangaSummary) -> [SeriesBookmark] {
+        guard let chapters = activeDetail?.chapters else { return [] }
+        let ordered = newestFirst ? chapters : Array(chapters.reversed())
+        return store.readingProgress.bookmarks(
+            inChapters: ordered.map { chapterId($0, manga: manga) },
+            seriesKeys: [manga.id, "\(manga.sourceKey)::\(manga.name)"]
+        )
+    }
+
+    private func listModePicker(count: Int) -> some View {
+        Picker(L10n.text("Chapters or bookmarks"), selection: $listMode) {
+            Text(L10n.text("Chapters")).tag(ListMode.chapters)
+            Text(L10n.text("Bookmarks (\(count))")).tag(ListMode.bookmarks)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func bookmarksList(_ bookmarks: [SeriesBookmark], for manga: MangaSummary) -> some View {
+        let chapters = activeDetail?.chapters ?? []
+        let byId = Dictionary(
+            chapters.map { (chapterId($0, manga: manga), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return List(bookmarks) { bookmark in
+            bookmarkRow(bookmark, chapter: byId[bookmark.chapterId], manga: manga, chapters: chapters)
+        }
+        .listStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func bookmarkRow(
+        _ bookmark: SeriesBookmark,
+        chapter: ChapterInfo?,
+        manga: MangaSummary,
+        chapters: [ChapterInfo]
+    ) -> some View {
+        let record = chapter == nil ? store.downloadManager.availableRecord(id: bookmark.chapterId) : nil
+        let isOpenable = chapter != nil || record != nil
+        let name = chapter?.name ?? bookmark.chapterName
+        let page = bookmark.pageIndex + 1
+        let pageLabel = bookmark.totalPages > 0
+            ? L10n.text("Page \(page) of \(bookmark.totalPages)")
+            : L10n.text("Page \(page)")
+
+        Button {
+            if let chapter {
+                store.openChapterInReader(chapter, manga: manga, allChapters: chapters, startPage: bookmark.pageIndex)
+            } else if let record {
+                store.openLocalRecordInReader(record, startPage: bookmark.pageIndex)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text(name)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isOpenable ? .primary : .secondary)
+                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        Text(pageLabel)
+                            .monospacedDigit()
+                        if !bookmark.isChapterListed {
+                            Text("·")
+                            Text(record != nil ? L10n.text("Available offline") : L10n.text("Chapter no longer listed"))
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isOpenable)
+        .help(isOpenable ? L10n.text("Open \(name) at page \(page)") : "")
+    }
+
     @ViewBuilder
     private func chaptersList(for manga: MangaSummary) -> some View {
         if store.isLoadingDetail && activeDetail == nil {
@@ -525,6 +629,11 @@ struct MangaInspectorView: View {
             Button(L10n.text("Read chapter")) {
                 store.openChapterInReader(chapter, manga: manga, allChapters: allChapters)
             }
+            if let missing = store.downloadManager.unavailableRecordForChapter(sourceKey: manga.sourceKey, chapterUrl: chapter.url) {
+                Button(L10n.text("Relink file…")) {
+                    RelinkAction.run(missing, store: store)
+                }
+            }
             if let record = store.downloadManager.recordForChapter(sourceKey: manga.sourceKey, chapterUrl: chapter.url) {
                 Button(L10n.text("Show in Finder")) {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: record.outputPath)])
@@ -582,6 +691,7 @@ struct MangaInspectorView: View {
         let progress = store.readingProgress.progress(for: chapterId(chapter, manga: manga))
         let isCompleted = progress?.isCompleted ?? false
         let localRecord = store.downloadManager.recordForChapter(sourceKey: manga.sourceKey, chapterUrl: chapter.url)
+        let missingRecord = store.downloadManager.unavailableRecordForChapter(sourceKey: manga.sourceKey, chapterUrl: chapter.url)
 
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2.5) {
@@ -622,7 +732,7 @@ struct MangaInspectorView: View {
 
             Spacer(minLength: 4)
 
-            chapterActionView(chapter: chapter, manga: manga, record: localRecord)
+            chapterActionView(chapter: chapter, manga: manga, record: localRecord, missingRecord: missingRecord)
         }
         .padding(.vertical, 2)
         .help(L10n.text("Double-click to read \(chapter.name)"))
@@ -632,7 +742,8 @@ struct MangaInspectorView: View {
     private func chapterActionView(
         chapter: ChapterInfo,
         manga: MangaSummary,
-        record: LocalDownloadRecord?
+        record: LocalDownloadRecord?,
+        missingRecord: LocalDownloadRecord?
     ) -> some View {
         let task = store.downloadManager.taskForChapter(sourceKey: manga.sourceKey, chapterUrl: chapter.url)
 
@@ -685,6 +796,8 @@ struct MangaInspectorView: View {
             }
         } else if let record {
             completedBadge(path: record.outputPath, format: record.format)
+        } else if let missingRecord {
+            relinkBadge(missingRecord)
         } else {
             Button {
                 store.enqueueChapters([chapter], for: manga)
@@ -713,6 +826,21 @@ struct MangaInspectorView: View {
         }
         .buttonStyle(.plain)
         .help(L10n.text("Show in Finder"))
+    }
+
+    private func relinkBadge(_ record: LocalDownloadRecord) -> some View {
+        Button {
+            RelinkAction.run(record, store: store)
+        } label: {
+            Label(L10n.text("File missing"), systemImage: "exclamationmark.triangle.fill")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.orange.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.text("Relink file…"))
     }
 
     // MARK: - Helpers

@@ -191,6 +191,8 @@ struct ExtensionsView: View {
                     .controlSize(.small)
             } else {
                 HStack(spacing: 6) {
+                    SourcePreferencesButton(store: store, ext: ext)
+
                     if update != nil {
                         Button(L10n.text("Update")) {
                             Task { await store.updateExtension(uniqueKey: ext.uniqueKey) }
