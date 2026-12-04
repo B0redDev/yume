@@ -35,7 +35,9 @@ struct MainSplitView: View {
                         transaction.animation = nil
                         transaction.disablesAnimations = true
                     }
-                    .navigationTitle(store.currentSourceTitle)
+                    // SwiftUI redraws the title over the page whenever it refreshes the window,
+                    // whatever AppKit's titleVisibility says, so the reader blanks it here.
+                    .navigationTitle(store.activeReaderSession == nil ? store.currentSourceTitle : "")
                     .toolbar {
                         switch store.selection {
                         case .library:
