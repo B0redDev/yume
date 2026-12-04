@@ -40,9 +40,7 @@ public enum ImageDecoder {
     }
 
     public static func pixelCost(of image: NSImage) -> Int {
-        if let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
-            return max(1, rep.pixelsWide * rep.pixelsHigh * 4)
-        }
+        // Not `representations.first.pixelsWide`: on macOS 27 a CGImage-backed rep reports it at the backing scale.
         if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             return max(1, cg.width * cg.height * 4)
         }
