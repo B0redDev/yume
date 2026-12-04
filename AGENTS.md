@@ -107,6 +107,7 @@ There is no linter or formatter config. Match the surrounding style: 4-space ind
 - **Publish**: `./scripts/release.sh X.Y.Z` from a clean `main` equal to `origin/main`. It runs the offline tests, builds, then attaches `Yume-X.Y.Z.zip` (the update Sparkle downloads), `Yume-X.Y.Z.dmg` (first install), and a signed `appcast.xml` (one item: that release) to the GitHub release `vX.Y.Z`. Notes are the commit subjects since the previous tag. Needs `gh`, `op`, and `swift package resolve` (for `generate_appcast`). The tag is pushed only after everything is built and signed.
 - **EdDSA key**: only in 1Password (Private vault, item "Yume – Sparkle EdDSA key"). `release.sh` pipes it to `generate_appcast --ed-key-file -`; never put it in the Keychain, a file, or stdout. Overrides: `YUME_OP_ACCOUNT`, `YUME_SPARKLE_KEY_REF`.
 - **Trust**: builds are ad-hoc signed (no Developer ID), so the EdDSA signature is the only proof an update is ours. The first install from the DMG needs **Open Anyway** once in System Settings → Privacy & Security.
+- **Architecture**: `swift build` on this Mac produces arm64 only, so `generate_appcast` marks each update `arm64`; Intel Macs neither run the build nor get updates.
 
 ## Testing & QA
 
