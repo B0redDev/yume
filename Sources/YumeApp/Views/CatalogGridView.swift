@@ -29,7 +29,7 @@ struct CatalogGridView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
-            } else if store.isLoadingCatalog && store.catalogItems.isEmpty {
+            } else if store.isLoadingCatalog && store.filteredCatalogItems.isEmpty {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(0..<12, id: \.self) { _ in
