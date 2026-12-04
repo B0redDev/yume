@@ -12,7 +12,8 @@ let package = Package(
         .executable(name: "Yume", targets: ["YumeApp"])
     ],
     dependencies: [
-        .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.7.5")
+        .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.7.5"),
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.10.1")
     ],
     targets: [
         .target(
@@ -34,14 +35,19 @@ let package = Package(
         ),
         .executableTarget(
             name: "YumeApp",
-            dependencies: ["YumeCore"],
+            dependencies: [
+                "YumeCore",
+                .product(name: "Sparkle", package: "Sparkle")
+            ],
             resources: [.process("Resources")],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
-                .linkedFramework("WebKit")
+                .linkedFramework("WebKit"),
+                // build-app.sh embeds Sparkle.framework in Contents/Frameworks.
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]
         ),
         .testTarget(

@@ -22,6 +22,13 @@ swift test
 
 # Launch Yume
 open build/Yume.app
+
+# Publish a release (maintainers): tests, build, tag, GitHub release
+./scripts/release.sh X.Y.Z
 ```
 
 `./scripts/package-dmg.sh` creates a local installer at `build/Yume.dmg`. The build script signs locally with an ad-hoc signature; for public distribution outside the App Store, sign with Developer ID and notarize the installer with Apple.
+
+## Updates
+
+Yume checks [GitHub releases](https://github.com/B0redDev/yume/releases) once a day and asks before installing an update. Check manually or turn the daily check off in **Settings → Updates**. To install by hand, download the latest `Yume-X.Y.Z.dmg` from the Releases page.

@@ -1,8 +1,11 @@
 import AppKit
+import Sparkle
 import SwiftUI
 import YumeCore
 
 final class YumeAppDelegate: NSObject, NSApplicationDelegate {
+    let updaterController = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         // Only apply a static icns fallback when launched outside an .app bundle (e.g. `swift run`),
@@ -11,6 +14,10 @@ final class YumeAppDelegate: NSObject, NSApplicationDelegate {
            let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let iconImage = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = iconImage
+        }
+        // `swift run` has no Info.plist, so there is no feed to check.
+        if Bundle.main.hasUpdateFeed {
+            updaterController.startUpdater()
         }
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -41,6 +48,10 @@ struct YumeApp: App {
         .defaultSize(width: 1280, height: 780)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesView(updater: appDelegate.updaterController.updater)
+            }
+
             CommandGroup(after: .newItem) {
                 Button(L10n.text("Sync catalogs")) {
                     Task { await store.syncRepositories() }
@@ -71,7 +82,11 @@ struct YumeApp: App {
         }
 
         Settings {
-            SettingsView(readingProgress: store.readingProgress, downloads: store.downloadManager)
+            SettingsView(
+                readingProgress: store.readingProgress,
+                downloads: store.downloadManager,
+                updater: appDelegate.updaterController.updater
+            )
         }
     }
 }

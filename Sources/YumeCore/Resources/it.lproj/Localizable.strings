@@ -15,6 +15,7 @@
 "All" = "Tutti";
 "Appearance" = "Aspetto";
 "Arrow keys to turn pages · Space to advance · H for controls · Esc to exit" = "Frecce per sfogliare · Spazio per avanzare · H per i comandi · Esc per uscire";
+"Automatically check for updates" = "Controlla automaticamente gli aggiornamenti";
 "Available offline" = "Disponibile offline";
 "Available" = "Disponibili";
 "Back to %@" = "Torna a %@";
@@ -38,6 +39,7 @@
 "Chapter" = "Capitolo";
 "Chapters saved as CBZ, PDF, or folders will appear here, ready to read offline." = "I capitoli salvati in CBZ, PDF o cartella compariranno qui, pronti da leggere anche senza connessione.";
 "Chapters" = "Capitoli";
+"Check for Updates…" = "Cerca aggiornamenti…";
 "Choose a series from the catalog to see the synopsis and available chapters." = "Scegli una serie dal catalogo per vedere la trama e i capitoli disponibili.";
 "Choose chapter" = "Scegli capitolo";
 "Choose folder…" = "Scegli cartella…";
@@ -246,8 +248,10 @@
 "unrecognized central directory entry" = "voce dell’indice centrale non riconosciuta";
 "Unsupported compression method (ZIP %lld)." = "Metodo di compressione non supportato (ZIP %lld).";
 "Update" = "Aggiorna";
+"Updates" = "Aggiornamenti";
 "Use %@ instead" = "Usa %@";
 "Verify site for %@" = "Verifica sito per %@";
+"Version %@ (%@)" = "Versione %@ (%@)";
 "View" = "Vista";
 "Warm" = "Carta calda";
 "White" = "Bianca";

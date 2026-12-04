@@ -9,6 +9,14 @@ fi
 
 echo "==> Building Yume ($CONFIG)..."
 cd "$ROOT_DIR"
+VERSION="${YUME_VERSION:-}"
+if [[ -z "$VERSION" ]]; then
+  VERSION="$(git describe --tags --match 'v*' --abbrev=0 2>/dev/null || true)"
+  VERSION="${VERSION#v}"
+fi
+VERSION="${VERSION:-1.0.0}"
+BUILD_NUMBER="${YUME_BUILD_NUMBER:-$(git rev-list --count HEAD)}"
+
 swift build -c "$CONFIG" --product Yume
 
 BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
@@ -22,6 +30,9 @@ cp "$BIN_DIR/Yume" "$CONTENTS_DIR/MacOS/Yume"
 chmod +x "$CONTENTS_DIR/MacOS/Yume"
 ditto "$BIN_DIR/Yume_YumeCore.bundle" "$CONTENTS_DIR/Resources/Yume_YumeCore.bundle"
 ditto "$BIN_DIR/Yume_YumeApp.bundle" "$CONTENTS_DIR/Resources/Yume_YumeApp.bundle"
+
+mkdir -p "$CONTENTS_DIR/Frameworks"
+ditto "$BIN_DIR/Sparkle.framework" "$CONTENTS_DIR/Frameworks/Sparkle.framework"
 
 if [[ -f "$ROOT_DIR/Resources/Assets.car" ]]; then
   cp "$ROOT_DIR/Resources/Assets.car" "$CONTENTS_DIR/Resources/Assets.car"
@@ -44,7 +55,7 @@ if [[ -d "$ROOT_DIR/Resources/AppIcon.icon" ]] && xcrun --find actool >/dev/null
   rm -f "$TMP_ICON_PLIST"
 fi
 
-cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
+cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -73,9 +84,9 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>$VERSION</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>$BUILD_NUMBER</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSHighResolutionCapable</key>
@@ -85,14 +96,27 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <key>NSAllowsArbitraryLoads</key>
     <true/>
   </dict>
+  <key>SUFeedURL</key>
+  <string>https://github.com/B0redDev/yume/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key>
+  <string>n36yPOYGs2xVG7fDx2fotLFsOX1UzD7/AmAifL0/bmA=</string>
+  <key>SUEnableAutomaticChecks</key>
+  <true/>
 </dict>
 </plist>
 EOF
 
 xattr -cr "$APP_DIR" 2>/dev/null || true
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --deep --sign - "$APP_DIR"
+  SPARKLE_DIR="$CONTENTS_DIR/Frameworks/Sparkle.framework/Versions/B"
+  # Ad-hoc, inside-out: --deep would not sign Sparkle's nested helpers correctly.
+  codesign --force --sign - "$SPARKLE_DIR/XPCServices/Installer.xpc"
+  codesign --force --sign - --preserve-metadata=entitlements "$SPARKLE_DIR/XPCServices/Downloader.xpc"
+  codesign --force --sign - "$SPARKLE_DIR/Autoupdate"
+  codesign --force --sign - "$SPARKLE_DIR/Updater.app"
+  codesign --force --sign - "$CONTENTS_DIR/Frameworks/Sparkle.framework"
+  codesign --force --sign - "$APP_DIR"
 fi
 
 touch "$APP_DIR"
-echo "==> Bundle ready: $APP_DIR"
+echo "==> Bundle ready: $APP_DIR ($VERSION, build $BUILD_NUMBER)"

@@ -41,7 +41,7 @@ Navigation is driven by `SidebarSelection`: `.library(LibraryFilter)`, `.allSour
 - `Sources/YumeCore/Resources/{it,en}.lproj/`: localizations.
 - `Sources/YumeApp/Views/`: screens. `Components/` holds shared views (`CoverBadge`, `GridKeyboardNavigation`, `AuthenticatedCoverImage`); `Reader/` holds the reader.
 - `Resources/`: app icon (`AppIcon.icon`, `Assets.car`, `AppIcon.icns`). Not a SwiftPM resource; copied by the build script.
-- `scripts/`: app bundle and DMG packaging.
+- `scripts/`: app bundle, DMG packaging, and releases (`release.sh`).
 
 ## Development Commands
 
@@ -52,7 +52,8 @@ swift test --filter LibrarySourceTests           # one suite (XCTest class or Sw
 ./scripts/build-app.sh                           # release build/Yume.app (ad-hoc signed)
 ./scripts/build-app.sh --debug                   # debug bundle
 YUME_BUILD_DIR=/tmp/yume-ui ./scripts/build-app.sh --debug   # bundle elsewhere
-./scripts/package-dmg.sh [--skip-build]          # build/Yume.dmg (needs Finder GUI and SetFile; ignores YUME_BUILD_DIR)
+./scripts/package-dmg.sh [--skip-build]          # build/Yume.dmg (needs Finder GUI and SetFile; ignores YUME_BUILD_DIR, honors YUME_DMG_PATH)
+./scripts/release.sh X.Y.Z                       # test, build, sign appcast, tag vX.Y.Z, publish the GitHub release
 open build/Yume.app
 ```
 
@@ -95,9 +96,17 @@ There is no linter or formatter config. Match the surrounding style: 4-space ind
 ## Runtime/Tooling Preferences
 
 - Swift 6 toolchain via Xcode. `xcrun actool` compiles the icon and is skipped silently without Xcode, leaving the checked-in `Assets.car`.
-- SwiftPM only: no Xcode project. The one dependency, SwiftSoup, is resolved from GitHub.
+- SwiftPM only: no Xcode project. Two dependencies, SwiftSoup and Sparkle (`YumeApp` only; `YumeCore` must not import it), resolved from GitHub.
 - macOS 14 deployment target: guard newer APIs with `#available`, or pick macOS 14 APIs (e.g. `.searchFocused` is macOS 15).
-- Ad-hoc signing only; public distribution needs Developer ID plus notarization.
+- Ad-hoc signing only; public distribution needs Developer ID plus notarization (see Releases & Updates).
+
+## Releases & Updates
+
+- **Auto-update**: Sparkle 2, wired in `YumeApp`. The feed is `https://github.com/B0redDev/yume/releases/latest/download/appcast.xml` (`SUFeedURL`); `build-app.sh` embeds `Sparkle.framework` and writes the feed URL and public EdDSA key into `Info.plist`. Sparkle's standard dialog asks before installing; automatic daily checks are on by default.
+- **Versions**: the latest `vX.Y.Z` tag (without the `v`) is `CFBundleShortVersionString`, the commit count is `CFBundleVersion` (Sparkle compares it, so it must only grow). Override with `YUME_VERSION` / `YUME_BUILD_NUMBER`; with no tag the version is `1.0.0`.
+- **Publish**: `./scripts/release.sh X.Y.Z` from a clean `main` equal to `origin/main`. It runs the offline tests, builds, then attaches `Yume-X.Y.Z.zip` (the update Sparkle downloads), `Yume-X.Y.Z.dmg` (first install), and a signed `appcast.xml` (one item: that release) to the GitHub release `vX.Y.Z`. Notes are the commit subjects since the previous tag. Needs `gh`, `op`, and `swift package resolve` (for `generate_appcast`). The tag is pushed only after everything is built and signed.
+- **EdDSA key**: only in 1Password (Private vault, item "Yume – Sparkle EdDSA key"). `release.sh` pipes it to `generate_appcast --ed-key-file -`; never put it in the Keychain, a file, or stdout. Overrides: `YUME_OP_ACCOUNT`, `YUME_SPARKLE_KEY_REF`.
+- **Trust**: builds are ad-hoc signed (no Developer ID), so the EdDSA signature is the only proof an update is ours. The first install from the DMG needs **Open Anyway** once in System Settings → Privacy & Security.
 
 ## Testing & QA
 

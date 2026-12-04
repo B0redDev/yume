@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="$ROOT_DIR/build/Yume.app"
-DMG_PATH="$ROOT_DIR/build/Yume.dmg"
+DMG_PATH="${YUME_DMG_PATH:-$ROOT_DIR/build/Yume.dmg}"
 
 if [[ "${1:-}" != "--skip-build" ]]; then
   "$ROOT_DIR/scripts/build-app.sh"
@@ -132,6 +132,7 @@ fi
 hdiutil detach "$MOUNT_DEVICE" -quiet || (sleep 2 && hdiutil detach "$MOUNT_DEVICE" -quiet) || hdiutil detach "$MOUNT_DEVICE" -force -quiet
 MOUNT_DEVICE=""
 
+mkdir -p "$(dirname "$DMG_PATH")"
 rm -f "$DMG_PATH"
 echo "==> Converting to compressed read-only DMG at $DMG_PATH..."
 hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$DMG_PATH" >/dev/null

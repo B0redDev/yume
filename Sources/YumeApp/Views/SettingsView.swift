@@ -1,9 +1,19 @@
+import Sparkle
 import SwiftUI
 import YumeCore
 
 struct SettingsView: View {
     @Bindable var readingProgress: ReadingProgressStore
     @Bindable var downloads: DownloadManager
+    let updater: SPUUpdater
+    @State private var automaticallyChecksForUpdates: Bool
+
+    init(readingProgress: ReadingProgressStore, downloads: DownloadManager, updater: SPUUpdater) {
+        self.readingProgress = readingProgress
+        self.downloads = downloads
+        self.updater = updater
+        _automaticallyChecksForUpdates = State(initialValue: updater.automaticallyChecksForUpdates)
+    }
 
     var body: some View {
         TabView {
@@ -26,6 +36,12 @@ struct SettingsView: View {
                     .frame(width: 470, alignment: .leading)
             }
             .tabItem { Label(L10n.text("Downloads"), systemImage: "arrow.down.to.line") }
+
+            updateControls
+                .frame(width: 470, alignment: .leading)
+                .padding(20)
+                .fixedSize()
+                .tabItem { Label(L10n.text("Updates"), systemImage: "arrow.triangle.2.circlepath") }
         }
     }
 
@@ -101,6 +117,26 @@ struct SettingsView: View {
                 }
                 .labelsHidden()
                 .fixedSize()
+            }
+        }
+    }
+
+    private var updateControls: some View {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "—"
+        let build = info?["CFBundleVersion"] as? String ?? "—"
+        return controlGrid {
+            row(L10n.text("Updates")) {
+                Toggle(L10n.text("Automatically check for updates"), isOn: $automaticallyChecksForUpdates)
+                    .toggleStyle(.checkbox)
+                    .disabled(!Bundle.main.hasUpdateFeed)
+                    .onChange(of: automaticallyChecksForUpdates) { _, newValue in
+                        updater.automaticallyChecksForUpdates = newValue
+                    }
+            }
+            row(L10n.text("Version \(version) (\(build))")) {
+                CheckForUpdatesView(updater: updater)
+                    .fixedSize()
             }
         }
     }
