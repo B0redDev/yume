@@ -37,17 +37,16 @@ struct MainSplitView: View {
                     }
                     .navigationTitle(store.currentSourceTitle)
                     .toolbar {
-                        if store.activeReaderSession == nil {
-                            switch store.selection {
-                            case .library:
-                                libraryToolbarItems
-                            case .allSources, .source:
-                                catalogToolbarItems
-                            case .downloads, .extensions:
-                                ToolbarItemGroup(placement: .automatic) {}
-                            }
+                        switch store.selection {
+                        case .library:
+                            libraryToolbarItems
+                        case .allSources, .source:
+                            catalogToolbarItems
+                        case .downloads, .extensions:
+                            ToolbarItemGroup(placement: .automatic) {}
                         }
                     }
+                    .toolbar(store.activeReaderSession == nil ? .automatic : .hidden, for: .windowToolbar)
             }
             // Stays visible under the opaque reader, so the reader fades over it instead of both
             // full-window layers blending (and the window background showing through mid-fade).
@@ -60,7 +59,8 @@ struct MainSplitView: View {
             }
 
             if let session = store.activeReaderSession {
-                MangaReaderView(store: store, session: session)
+                ReaderHost(store: store, session: session)
+                    .ignoresSafeArea()
                     .id(session.id)
                     .transition(.asymmetric(
                         insertion: .opacity.animation(.easeOut(duration: 0.2)),
@@ -139,4 +139,21 @@ struct MainSplitView: View {
             .help(L10n.text("Reload catalog"))
         }
     }
+}
+
+/// The reader in its own `NSView`, stacked above the split view's AppKit views. Drawn by the root
+/// hosting view instead, AppKit hit-tested the split view first and the HUD's top row ignored clicks.
+private struct ReaderHost: NSViewRepresentable {
+    let store: YumeStore
+    let session: ReaderSession
+
+    func makeNSView(context: Context) -> NSHostingView<MangaReaderView> {
+        let host = NSHostingView(rootView: MangaReaderView(store: store, session: session))
+        host.sizingOptions = []
+        host.appearance = NSAppearance(named: .darkAqua)
+        return host
+    }
+
+    // The reader observes the store itself; `.id(session.id)` rebuilds it for a new session.
+    func updateNSView(_ host: NSHostingView<MangaReaderView>, context: Context) {}
 }

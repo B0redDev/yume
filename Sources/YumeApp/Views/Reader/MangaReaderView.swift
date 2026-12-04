@@ -812,7 +812,6 @@ private struct ReaderWindowStyleBridge: NSViewRepresentable {
 
     final class Coordinator {
         weak var window: NSWindow?
-        var originalToolbarVisible: Bool?
         var originalTitlebarTransparent: Bool?
         var originalTitleVisibility: NSWindow.TitleVisibility?
         var fullScreenObserver: NSObjectProtocol?
@@ -823,11 +822,9 @@ private struct ReaderWindowStyleBridge: NSViewRepresentable {
             guard !didConfigure else { return }
             didConfigure = true
             self.window = window
-            self.originalToolbarVisible = window.toolbar?.isVisible
             self.originalTitlebarTransparent = window.titlebarAppearsTransparent
             self.originalTitleVisibility = window.titleVisibility
 
-            window.toolbar?.isVisible = false
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.makeFirstResponder(nil)
@@ -860,9 +857,6 @@ private struct ReaderWindowStyleBridge: NSViewRepresentable {
                 exitFullScreenObserver = nil
             }
             guard let window else { return }
-            if let origToolbar = originalToolbarVisible {
-                window.toolbar?.isVisible = origToolbar
-            }
             if let origTransparent = originalTitlebarTransparent {
                 window.titlebarAppearsTransparent = origTransparent
             }
