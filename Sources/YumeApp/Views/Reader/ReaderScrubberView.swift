@@ -18,9 +18,7 @@ struct ReaderScrubberView: View {
         return min(1, max(0, CGFloat(viewModel.currentPageIndex) / CGFloat(totalPages - 1)))
     }
 
-    private var isRTL: Bool {
-        viewModel.layoutMode != .webtoon && viewModel.direction == .rtl
-    }
+    private var isRTL: Bool { viewModel.isRightToLeft }
 
     var body: some View {
         GeometryReader { geo in

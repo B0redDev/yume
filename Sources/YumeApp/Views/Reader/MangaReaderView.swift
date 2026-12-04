@@ -235,7 +235,7 @@ struct MangaReaderView: View {
     }
 
     private var bottomFloatingPill: some View {
-        let isRightToLeft = viewModel.layoutMode != .webtoon && viewModel.direction == .rtl
+        let isRightToLeft = viewModel.isRightToLeft
         return HStack(spacing: 12) {
             chapterButton(next: isRightToLeft, onLeadingEdge: true)
 
@@ -655,7 +655,7 @@ struct MangaReaderView: View {
             GeometryReader { geo in
                 let totalW = geo.size.width
                 let fillW = max(2, totalW * viewModel.progressFraction)
-                let isRTL = viewModel.layoutMode != .webtoon && viewModel.direction == .rtl
+                let isRTL = viewModel.isRightToLeft
 
                 ZStack(alignment: .leading) {
                     Color.white.opacity(0.08)

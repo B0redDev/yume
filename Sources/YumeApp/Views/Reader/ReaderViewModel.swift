@@ -382,12 +382,13 @@ final class ReaderViewModel {
         }
     }
 
+    /// Continuous mode scrolls vertically and hides the direction setting, so it always reads left to right.
+    var isRightToLeft: Bool {
+        layoutMode != .webtoon && direction == .rtl
+    }
+
     func handleHorizontalNavigation(isLeft: Bool) {
-        if direction == .rtl {
-            if isLeft { goNext() } else { goPrevious() }
-        } else {
-            if isLeft { goPrevious() } else { goNext() }
-        }
+        if isLeft == isRightToLeft { goNext() } else { goPrevious() }
     }
 
     func goToPage(
