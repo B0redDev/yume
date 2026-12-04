@@ -77,7 +77,10 @@ public final class YumeStore {
     public var catalogError: String?
     public var currentPage: Int = 1
     public var hasNextPage: Bool = false
+    /// The query of the latest catalog load, set when it starts.
     public private(set) var lastRemoteSearchQuery: String = ""
+    /// The query the shown `catalogItems` came from; until a search lands, the field filters them locally.
+    private var shownSearchQuery = ""
 
     // Selected Manga & Inspector Detail
     public var selectedManga: MangaSummary?
@@ -134,7 +137,7 @@ public final class YumeStore {
 
     public var filteredCatalogItems: [MangaSummary] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let isRemoteMatch = !q.isEmpty && q == lastRemoteSearchQuery.lowercased()
+        let isRemoteMatch = !q.isEmpty && q == shownSearchQuery.lowercased()
         return catalogItems.filter { item in
             guard languageFilter.matches(item.sourceLang) else { return false }
             if case .source(let key) = selection, item.sourceKey != key {
@@ -491,7 +494,8 @@ public final class YumeStore {
             currentPage = 1
         }
 
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        // More pages continue the shown results, even if the field changed since.
+        let query = append ? shownSearchQuery : searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         lastRemoteSearchQuery = query
         let mode = browseMode
 
@@ -539,6 +543,8 @@ public final class YumeStore {
             isLoadingCatalog = false
             return
         }
+
+        shownSearchQuery = query
 
         if append {
             var seen = Set(catalogItems.map(\.id))

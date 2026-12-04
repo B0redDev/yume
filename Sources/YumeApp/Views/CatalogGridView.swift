@@ -64,7 +64,7 @@ struct CatalogGridView: View {
                 ContentUnavailableView(
                     L10n.text("No manga found"),
                     systemImage: "magnifyingglass",
-                    description: Text(L10n.text("Press Return in the search bar to query active sources directly, or change the language filter."))
+                    description: Text(L10n.text("Try another title, or change the language filter."))
                 )
             } else {
                 let groups = store.catalogGroups
@@ -156,10 +156,15 @@ struct CatalogGridView: View {
         .onSubmit(of: .search) {
             Task { await store.reloadCatalog() }
         }
-        .onChange(of: store.searchQuery) { oldVal, newVal in
-            if !oldVal.isEmpty && newVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.lastRemoteSearchQuery.isEmpty {
-                Task { await store.reloadCatalog() }
+        .task(id: store.searchQuery) {
+            let query = store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard query != store.lastRemoteSearchQuery else { return }
+            // Query the sources once typing pauses; clearing the field reloads at once.
+            if !query.isEmpty {
+                try? await Task.sleep(for: .milliseconds(500))
             }
+            guard !Task.isCancelled, query != store.lastRemoteSearchQuery else { return }
+            await store.reloadCatalog()
         }
         .sheet(isPresented: Binding(
             get: { browserTarget != nil },
